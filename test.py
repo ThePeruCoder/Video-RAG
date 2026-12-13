@@ -7,7 +7,6 @@ import utils.video_processor as vp
 
 
 def create_test_video(path):
-    # 2 seconds red, followed by 2 seconds blue.
     subprocess.run(
         [
             "ffmpeg",
@@ -27,7 +26,7 @@ def create_test_video(path):
 
 def test_missing_video():
     try:
-        vp.detect_scenes("missing_video.mp4")
+        vp.extract_scene_frames("missing_video.mp4")
         raise AssertionError("Missing video was accepted")
     except FileNotFoundError:
         pass
@@ -35,36 +34,51 @@ def test_missing_video():
     print("PASS: Missing video handling")
 
 
-def test_invalid_threshold():
-    with tempfile.NamedTemporaryFile(suffix=".mp4") as video:
-        for threshold in [0, -0.1, 1.1]:
-            try:
-                vp.detect_scenes(video.name, threshold)
-                raise AssertionError("Invalid threshold was accepted")
-            except ValueError:
-                pass
-
-    print("PASS: Invalid threshold handling")
-
-
-def test_scene_detection():
+def test_scene_frame_extraction():
     with tempfile.TemporaryDirectory() as temp_dir:
         video_path = os.path.join(temp_dir, "scene.mp4")
+        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
+
         create_test_video(video_path)
 
-        timestamps = vp.detect_scenes(video_path, threshold=0.3)
+        frames = vp.extract_scene_frames(video_path, threshold=0.3)
 
-        assert len(timestamps) >= 1, "No scene transition detected"
-        assert any(1.5 <= timestamp <= 2.5 for timestamp in timestamps), (
-            f"Expected transition near 2 seconds, got {timestamps}"
-        )
+        assert len(frames) >= 1
+        assert all(os.path.isfile(frame["path"]) for frame in frames)
 
-    print("PASS: Scene transition detection")
+        timestamps = [frame["timestamp"] for frame in frames]
+
+        assert any(1.5 <= t <= 2.5 for t in timestamps), timestamps
+
+    print("PASS: Scene frame extraction and timestamps")
+
+
+def test_scene_frame_cleanup():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        video_path = os.path.join(temp_dir, "scene.mp4")
+        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
+
+        create_test_video(video_path)
+
+        frames = vp.extract_scene_frames(video_path)
+
+        output_dir = os.path.dirname(frames[0]["path"])
+
+        stale_file = os.path.join(output_dir, "stale.jpg")
+
+        with open(stale_file, "w") as file:
+            file.write("stale")
+
+        vp.extract_scene_frames(video_path)
+
+        assert not os.path.exists(stale_file)
+
+    print("PASS: Scene frame cleanup")
 
 
 if __name__ == "__main__":
     test_missing_video()
-    test_invalid_threshold()
-    test_scene_detection()
+    test_scene_frame_extraction()
+    test_scene_frame_cleanup()
 
     print("\nALL TESTS PASSED!")

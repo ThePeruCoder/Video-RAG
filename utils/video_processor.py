@@ -96,3 +96,60 @@ def detect_scenes(video_path: str, threshold: float = 0.3) -> list[float]:
                 continue
 
     return timestamps
+
+
+def extract_scene_frames(
+    video_path: str,
+    threshold: float = 0.3
+) -> list[dict]:
+
+    timestamps = detect_scenes(video_path, threshold)
+
+    if not timestamps:
+        return []
+
+    video_id = hashlib.md5(
+        os.path.abspath(video_path).encode()
+    ).hexdigest()[:12]
+
+    output_dir = os.path.join(FRAME_DIR, f"{video_id}_scenes")
+
+    if os.path.exists(output_dir):
+        shutil.rmtree(output_dir)
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    frames = []
+
+    for index, timestamp in enumerate(timestamps):
+
+        output_path = os.path.join(
+            output_dir,
+            f"scene_{index:04d}.jpg"
+        )
+
+        command = [
+            "ffmpeg",
+            "-ss", str(timestamp),
+            "-i", video_path,
+            "-frames:v", "1",
+            "-q:v", "2",
+            "-y",
+            output_path
+        ]
+
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True
+        )
+
+        if result.returncode != 0 or not os.path.isfile(output_path):
+            continue
+
+        frames.append({
+            "path": output_path,
+            "timestamp": timestamp
+        })
+
+    return frames
