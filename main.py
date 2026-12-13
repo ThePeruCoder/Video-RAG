@@ -26,7 +26,11 @@ def run_pipeline(source :str) -> dict:
     decisions = extract_key_decisions(transcript)
     questions = extract_questions(transcript)
     
-    rag_chain = build_rag_chain(transcript,transcription["segments"])
+    rag_chain = build_rag_chain(
+        transcript,
+        transcription["segments"],
+        video_id=source
+    )
 
     return {
         "title": title,
@@ -40,9 +44,18 @@ def run_pipeline(source :str) -> dict:
     }
 
 if __name__ == "__main__":
-    # CLI entry point
-    source = input("Enter YouTube URL or local file path: ").strip()
-    result = run_pipeline(source)
+    source = input("Enter video URL or local media file path: ").strip()
+
+    try:
+        result = run_pipeline(source)
+
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
+        print(f"\nError: {e}")
+        raise SystemExit(1)
+
+    except Exception as e:
+        print(f"\nPipeline failed: {e}")
+        raise SystemExit(1)
 
     print("\n" + "=" * 60)
     print(f"📌 Title: {result['title']}")
@@ -52,15 +65,21 @@ if __name__ == "__main__":
     print(f"\n❓ Open Questions:\n{result['open_questions']}")
     print("=" * 60)
 
-    # Phase 2 — Chat with your meeting via RAG
-    print("\n💬 Chat with your meeting (type 'exit' to quit)\n")
+    print("\n💬 Chat with your video (type 'exit' to quit)\n")
     rag_chain = result["rag_chain"]
+
     while True:
         question = input("You: ").strip()
+
         if question.lower() in ["exit", "quit", "q"]:
             print("👋 Goodbye!")
             break
+
         if not question:
             continue
-        answer = ask_question(rag_chain, question)
-        print(f"\n🤖 Assistant: {answer}\n")
+
+        try:
+            answer = ask_question(rag_chain, question)
+            print(f"\n🤖 Assistant: {answer}\n")
+        except Exception as e:
+            print(f"\nError answering question: {e}\n")

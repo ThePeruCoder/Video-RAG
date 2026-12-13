@@ -1,13 +1,20 @@
 import os
+import requests
 import yt_dlp
 from pydub import AudioSegment
-
+from urllib.parse import urlparse
+from yt_dlp.utils import DownloadError
 
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 
 def download_yt_audio(url: str) -> str:
+
+    parsed = urlparse(url)
+
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Invalid video URL. Enter a valid HTTP or HTTPS URL.")
 
     output_path = os.path.join(
         DOWNLOAD_DIR,
@@ -23,20 +30,74 @@ def download_yt_audio(url: str) -> str:
                 "preferredcodec": "wav"
             }
         ],
-        "quiet": True
+        "quiet": True,
+        "no_warnings": True
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        downloaded_path = ydl.prepare_filename(info)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            downloaded_path = ydl.prepare_filename(info)
+
+    except DownloadError as e:
+        error = str(e).lower()
+
+        if "login" in error or "authentication" in error:
+            raise RuntimeError(
+                "This video requires authentication. "
+                "Try a publicly accessible video."
+            ) from None
+
+        if "unsupported url" in error:
+            raise RuntimeError(
+                "This platform or URL is not supported by yt-dlp."
+            ) from None
+
+        raise RuntimeError(
+            f"Video download failed: {str(e).splitlines()[0]}"
+        ) from None
 
     wav_path = os.path.splitext(downloaded_path)[0] + ".wav"
 
     if not os.path.exists(wav_path):
-        raise FileNotFoundError(wav_path)
+        raise FileNotFoundError("Downloaded audio file was not found.")
 
     return wav_path
 
+def download_direct_media(url: str) -> str:
+    response = requests.get(url, stream=True, timeout=30)
+    response.raise_for_status()
+
+    content_type = response.headers.get("Content-Type", "").lower()
+
+    extensions = {
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+        "video/quicktime": ".mov",
+        "audio/mpeg": ".mp3",
+        "audio/wav": ".wav",
+        "audio/mp4": ".m4a",
+    }
+
+    extension = next(
+        (ext for mime, ext in extensions.items() if mime in content_type),
+        None
+    )
+
+    if not extension:
+        raise ValueError(f"Unsupported media type: {content_type}")
+
+    output_path = os.path.join(
+        DOWNLOAD_DIR,
+        f"direct_media{extension}"
+    )
+
+    with open(output_path, "wb") as file:
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                file.write(chunk)
+
+    return output_path
 
 def convert_to_wav(input_path: str) -> str:
 
@@ -83,31 +144,39 @@ def chunk_audio(wav_path: str, chunk_minutes: int = 8) -> list[dict]:
     return chunks
 
 
+
 def process_input(source: str) -> list[dict]:
 
+    source = source.strip()
+
+    if not source:
+        raise ValueError("Please provide a video URL or local media file.")
+
     if source.startswith(("http://", "https://")):
-
         print("Detected video URL. Downloading audio...")
-
         source_audio_path = download_yt_audio(source)
 
     else:
-
         if not os.path.isfile(source):
             raise FileNotFoundError(f"Input file not found: {source}")
 
         print("Detected local media file.")
-
         source_audio_path = source
 
-    print("Converting audio to 16 kHz mono WAV...")
+    try:
+        print("Converting audio to 16 kHz mono WAV...")
+        wav_path = convert_to_wav(source_audio_path)
 
-    wav_path = convert_to_wav(source_audio_path)
+        print("Chunking audio...")
+        chunks = chunk_audio(wav_path)
 
-    print("Chunking audio...")
+        if not chunks:
+            raise RuntimeError("No audio chunks were generated.")
 
-    chunks = chunk_audio(wav_path)
+        print(f"Audio ready — {len(chunks)} chunk(s) created.")
 
-    print(f"Audio ready — {len(chunks)} chunk(s) created.")
+        return chunks
 
-    return chunks
+    except Exception as e:
+        raise RuntimeError(f"Audio processing failed: {e}") from None
+

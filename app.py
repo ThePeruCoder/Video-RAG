@@ -401,7 +401,11 @@ if run_btn:
             update_step("extract", "done")
 
             update_step("rag", "active")
-            rag_chain = build_rag_chain(transcript)
+            rag_chain = build_rag_chain(
+            transcript,
+            transcription["segments"],
+            video_id=source
+        )
             update_step("rag", "done")
 
             st.session_state.result = {

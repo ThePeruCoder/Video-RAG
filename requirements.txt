@@ -7,8 +7,6 @@ torchaudio
 langchain
 langchain-core
 langchain-community                  
-chromadb                  
-sentence-transformers      
 langchain-huggingface      
 huggingface-hub           
 tiktoken                   
