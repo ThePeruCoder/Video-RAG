@@ -59,3 +59,40 @@ def extract_frames(video_path: str, interval: int = 10) -> list[dict]:
         raise RuntimeError("No frames were extracted.")
 
     return frames
+
+def detect_scenes(video_path: str, threshold: float = 0.3) -> list[float]:
+
+    if not os.path.isfile(video_path):
+        raise FileNotFoundError(f"Video file not found: {video_path}")
+
+    if not 0 < threshold <= 1:
+        raise ValueError("Scene threshold must be between 0 and 1.")
+
+    command = [
+        "ffmpeg",
+        "-i", video_path,
+        "-filter:v", f"select='gt(scene,{threshold})',showinfo",
+        "-f", "null",
+        "-"
+    ]
+
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True
+    )
+
+    if result.returncode != 0:
+        raise RuntimeError("Scene detection failed.")
+
+    timestamps = []
+
+    for line in result.stderr.splitlines():
+        if "pts_time:" in line:
+            try:
+                timestamp = float(line.split("pts_time:")[1].split()[0])
+                timestamps.append(timestamp)
+            except (ValueError, IndexError):
+                continue
+
+    return timestamps

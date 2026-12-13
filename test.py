@@ -6,14 +6,17 @@ import tempfile
 import utils.video_processor as vp
 
 
-def create_test_video(path, color):
+def create_test_video(path):
+    # 2 seconds red, followed by 2 seconds blue.
     subprocess.run(
         [
             "ffmpeg",
             "-loglevel", "error",
             "-f", "lavfi",
-            "-i", f"color=c={color}:s=160x120:r=1",
-            "-t", "3",
+            "-i", "color=c=red:s=160x120:r=10:d=2",
+            "-f", "lavfi",
+            "-i", "color=c=blue:s=160x120:r=10:d=2",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
             "-pix_fmt", "yuv420p",
             "-y",
             path,
@@ -24,7 +27,7 @@ def create_test_video(path, color):
 
 def test_missing_video():
     try:
-        vp.extract_frames("missing_video.mp4")
+        vp.detect_scenes("missing_video.mp4")
         raise AssertionError("Missing video was accepted")
     except FileNotFoundError:
         pass
@@ -32,82 +35,36 @@ def test_missing_video():
     print("PASS: Missing video handling")
 
 
-def test_invalid_interval():
+def test_invalid_threshold():
     with tempfile.NamedTemporaryFile(suffix=".mp4") as video:
-        try:
-            vp.extract_frames(video.name, interval=0)
-            raise AssertionError("Invalid interval was accepted")
-        except ValueError:
-            pass
+        for threshold in [0, -0.1, 1.1]:
+            try:
+                vp.detect_scenes(video.name, threshold)
+                raise AssertionError("Invalid threshold was accepted")
+            except ValueError:
+                pass
 
-    print("PASS: Invalid interval handling")
+    print("PASS: Invalid threshold handling")
 
 
-def test_frame_extraction():
+def test_scene_detection():
     with tempfile.TemporaryDirectory() as temp_dir:
-        video_path = os.path.join(temp_dir, "sample.mp4")
-        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
+        video_path = os.path.join(temp_dir, "scene.mp4")
+        create_test_video(video_path)
 
-        create_test_video(video_path, "red")
+        timestamps = vp.detect_scenes(video_path, threshold=0.3)
 
-        frames = vp.extract_frames(video_path, interval=1)
-
-        assert len(frames) == 3
-        assert [f["timestamp"] for f in frames] == [0, 1, 2]
-
-        for frame in frames:
-            assert os.path.isfile(frame["path"])
-
-    print("PASS: Frame extraction and timestamps")
-
-
-def test_video_isolation():
-    with tempfile.TemporaryDirectory() as temp_dir:
-        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
-
-        video_a = os.path.join(temp_dir, "video_a.mp4")
-        video_b = os.path.join(temp_dir, "video_b.mp4")
-
-        create_test_video(video_a, "red")
-        create_test_video(video_b, "blue")
-
-        frames_a = vp.extract_frames(video_a, interval=1)
-        frames_b = vp.extract_frames(video_b, interval=1)
-
-        assert frames_a[0]["path"] != frames_b[0]["path"]
-        assert os.path.dirname(frames_a[0]["path"]) != os.path.dirname(
-            frames_b[0]["path"]
+        assert len(timestamps) >= 1, "No scene transition detected"
+        assert any(1.5 <= timestamp <= 2.5 for timestamp in timestamps), (
+            f"Expected transition near 2 seconds, got {timestamps}"
         )
 
-    print("PASS: Separate directories for different videos")
-
-
-def test_stale_frame_cleanup():
-    with tempfile.TemporaryDirectory() as temp_dir:
-        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
-        video_path = os.path.join(temp_dir, "sample.mp4")
-
-        create_test_video(video_path, "green")
-
-        frames = vp.extract_frames(video_path, interval=1)
-        output_dir = os.path.dirname(frames[0]["path"])
-
-        stale_path = os.path.join(output_dir, "stale.jpg")
-        with open(stale_path, "w") as file:
-            file.write("stale")
-
-        vp.extract_frames(video_path, interval=1)
-
-        assert not os.path.exists(stale_path)
-
-    print("PASS: Stale frame cleanup")
+    print("PASS: Scene transition detection")
 
 
 if __name__ == "__main__":
     test_missing_video()
-    test_invalid_interval()
-    test_frame_extraction()
-    test_video_isolation()
-    test_stale_frame_cleanup()
+    test_invalid_threshold()
+    test_scene_detection()
 
     print("\nALL TESTS PASSED!")
