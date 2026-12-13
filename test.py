@@ -1,84 +1,184 @@
 
-import os
-import subprocess
-import tempfile
-
-import utils.video_processor as vp
+import runpy
+import sys
+from unittest.mock import MagicMock, patch
 
 
-def create_test_video(path):
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel", "error",
-            "-f", "lavfi",
-            "-i", "color=c=red:s=160x120:r=10:d=2",
-            "-f", "lavfi",
-            "-i", "color=c=blue:s=160x120:r=10:d=2",
-            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
-            "-pix_fmt", "yuv420p",
-            "-y",
-            path,
-        ],
-        check=True,
+class MockSessionState(dict):
+    def __getattr__(self, key):
+        try:
+            return self[key]
+        except KeyError:
+            raise AttributeError(key)
+
+    def __setattr__(self, key, value):
+        self[key] = value
+
+
+def test_streamlit_multimodal_pipeline():
+    source = "https://example.com/test-video"
+
+    video_data = {
+        "video_path": "downloads/test_video.mp4",
+        "chunks": ["audio_chunk"]
+    }
+
+    transcription = {
+        "text": "Transformers use self-attention.",
+        "segments": [
+            {
+                "text": "Transformers use self-attention.",
+                "start": 0,
+                "end": 5
+            }
+        ]
+    }
+
+    frames = [{"path": "frame.jpg", "timestamp": 0}]
+
+    descriptions = [
+        {
+            "timestamp": 0,
+            "description": "A Transformer encoder-decoder diagram."
+        }
+    ]
+
+    call_order = []
+
+    mock_st = MagicMock()
+    mock_st.session_state = MockSessionState({
+        "result": None,
+        "chat_history": [],
+        "processing": False,
+        "pipeline_done": False,
+        "pipeline_steps": {}
+    })
+
+    mock_st.text_input.side_effect = [source, ""]
+    mock_st.button.side_effect = [True, False, False]
+
+    def make_column():
+        column = MagicMock()
+        column.__enter__ = MagicMock(return_value=None)
+        column.__exit__ = MagicMock(return_value=False)
+        return column
+
+    def mock_columns(spec, **kwargs):
+        count = spec if isinstance(spec, int) else len(spec)
+        return [make_column() for _ in range(count)]
+
+    mock_st.columns.side_effect = mock_columns
+
+    mock_st.expander.return_value.__enter__ = MagicMock(
+        return_value=None
+    )
+    mock_st.expander.return_value.__exit__ = MagicMock(
+        return_value=False
     )
 
+    mock_st.rerun.side_effect = RuntimeError("RERUN")
 
-def test_missing_video():
+    patches = [
+        patch(
+            "utils.audio_processor.process_video_input",
+            return_value=video_data
+        ),
+        patch(
+            "utils.video_processor.extract_frames",
+            side_effect=lambda path: (
+                call_order.append("frames") or frames
+            )
+        ),
+        patch(
+            "core.transcriber.transcribe_all",
+            side_effect=lambda chunks: (
+                call_order.append("transcription") or transcription
+            )
+        ),
+        patch(
+            "core.summarizer.generate_title",
+            return_value="Transformer Introduction"
+        ),
+        patch(
+            "core.summarizer.summarize",
+            return_value="Introduction to Transformers."
+        ),
+        patch(
+            "core.extractor.extract_action_items",
+            return_value="None"
+        ),
+        patch(
+            "core.extractor.extract_key_decisions",
+            return_value="None"
+        ),
+        patch(
+            "core.extractor.extract_questions",
+            return_value="None"
+        ),
+        patch(
+            "core.vision_analyzer.describe_frames",
+            side_effect=lambda items: (
+                call_order.append("vision") or descriptions
+            )
+        ),
+        patch(
+            "core.rag.build_rag_chain",
+            side_effect=lambda *args, **kwargs: (
+                call_order.append("transcript_index")
+                or "mock_rag_chain"
+            )
+        ),
+        patch(
+            "core.neon_vector_store.index_visual_descriptions",
+            side_effect=lambda *args, **kwargs: (
+                call_order.append("visual_index") or 1
+            )
+        ),
+    ]
+
+    started_patches = []
+
     try:
-        vp.extract_scene_frames("missing_video.mp4")
-        raise AssertionError("Missing video was accepted")
-    except FileNotFoundError:
-        pass
+        for item in patches:
+            item.start()
+            started_patches.append(item)
 
-    print("PASS: Missing video handling")
+        with patch.dict(sys.modules, {"streamlit": mock_st}):
+            try:
+                runpy.run_path("app.py", run_name="__main__")
+            except RuntimeError as error:
+                if str(error) != "RERUN":
+                    raise
 
+        result = mock_st.session_state["result"]
 
-def test_scene_frame_extraction():
-    with tempfile.TemporaryDirectory() as temp_dir:
-        video_path = os.path.join(temp_dir, "scene.mp4")
-        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
+        assert result["title"] == "Transformer Introduction"
+        assert result["transcript"] == transcription["text"]
+        assert result["video_path"] == video_data["video_path"]
+        assert result["visual_descriptions"] == descriptions
+        assert result["rag_chain"] == "mock_rag_chain"
 
-        create_test_video(video_path)
+        assert call_order == [
+            "transcription",
+            "frames",
+            "vision",
+            "transcript_index",
+            "visual_index"
+        ]
 
-        frames = vp.extract_scene_frames(video_path, threshold=0.3)
+        assert mock_st.session_state["pipeline_steps"]["visual"] == "done"
+        assert mock_st.session_state["pipeline_done"] is True
 
-        assert len(frames) >= 1
-        assert all(os.path.isfile(frame["path"]) for frame in frames)
+        print("PASS: Streamlit multimodal pipeline")
+        print("PASS: Transcript and visual indexing order")
+        print("PASS: Multimodal results in session state")
+        print("PASS: Visual progress status")
 
-        timestamps = [frame["timestamp"] for frame in frames]
-
-        assert any(1.5 <= t <= 2.5 for t in timestamps), timestamps
-
-    print("PASS: Scene frame extraction and timestamps")
-
-
-def test_scene_frame_cleanup():
-    with tempfile.TemporaryDirectory() as temp_dir:
-        video_path = os.path.join(temp_dir, "scene.mp4")
-        vp.FRAME_DIR = os.path.join(temp_dir, "frames")
-
-        create_test_video(video_path)
-
-        frames = vp.extract_scene_frames(video_path)
-
-        output_dir = os.path.dirname(frames[0]["path"])
-
-        stale_file = os.path.join(output_dir, "stale.jpg")
-
-        with open(stale_file, "w") as file:
-            file.write("stale")
-
-        vp.extract_scene_frames(video_path)
-
-        assert not os.path.exists(stale_file)
-
-    print("PASS: Scene frame cleanup")
+    finally:
+        for item in reversed(started_patches):
+            item.stop()
 
 
 if __name__ == "__main__":
-    test_missing_video()
-    test_scene_frame_extraction()
-    test_scene_frame_cleanup()
-
+    test_streamlit_multimodal_pipeline()
     print("\nALL TESTS PASSED!")

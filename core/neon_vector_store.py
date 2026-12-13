@@ -119,9 +119,13 @@ def index_transcript(
 
             # Replace existing chunks for this video.
             cur.execute(
-                "DELETE FROM video_chunks WHERE video_id = %s",
-                (video_id,)
-            )
+                    """
+                    DELETE FROM video_chunks
+                    WHERE video_id = %s
+                    AND source_type = 'transcript'
+                    """,
+                    (video_id,)
+                )
 
             for doc, vector in zip(docs, vectors):
                 metadata = doc.metadata
@@ -198,3 +202,68 @@ def search_similar_chunks(
         )
         for row in rows
     ]
+
+
+def index_visual_descriptions(
+    video_id: str,
+    descriptions: list[dict]
+) -> int:
+
+    if not descriptions:
+        return 0
+
+    docs = [
+        Document(
+            page_content=item["description"],
+            metadata={
+                "chunk_index": index,
+                "start_seconds": item["timestamp"],
+                "end_seconds": item["timestamp"],
+                "source_type": "visual"
+            }
+        )
+        for index, item in enumerate(descriptions)
+        if item.get("description", "").strip()
+    ]
+
+    if not docs:
+        return 0
+
+    embeddings = VoyageEmbeddings()
+
+    vectors = embeddings.embed_documents(
+        [doc.page_content for doc in docs]
+    )
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            for doc, vector in zip(docs, vectors):
+                metadata = doc.metadata
+
+                cur.execute(
+                    """
+                    INSERT INTO video_chunks (
+                        video_id,
+                        chunk_index,
+                        content,
+                        embedding,
+                        start_seconds,
+                        end_seconds,
+                        source_type
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        video_id,
+                        metadata["chunk_index"],
+                        doc.page_content,
+                        vector,
+                        metadata["start_seconds"],
+                        metadata["end_seconds"],
+                        metadata["source_type"]
+                    )
+                )
+
+    print(f"Indexed {len(docs)} visual descriptions in Neon.")
+    return len(docs)

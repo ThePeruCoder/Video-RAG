@@ -64,6 +64,50 @@ def download_yt_audio(url: str) -> str:
 
     return wav_path
 
+
+
+def download_yt_video(url: str) -> str:
+
+    parsed = urlparse(url)
+
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Invalid video URL.")
+
+    output_path = os.path.join(
+        DOWNLOAD_DIR,
+        "%(title)s_video.%(ext)s"
+    )
+
+    ydl_opts = {
+        "format": "best[ext=mp4]/best",
+        "outtmpl": output_path,
+        "merge_output_format": "mp4",
+        "quiet": True,
+        "no_warnings": True
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            downloaded_path = ydl.prepare_filename(info)
+
+    except DownloadError as e:
+        raise RuntimeError(
+            f"Video download failed: {str(e).splitlines()[0]}"
+        ) from None
+
+    if not os.path.isfile(downloaded_path):
+        mp4_path = os.path.splitext(downloaded_path)[0] + ".mp4"
+
+        if os.path.isfile(mp4_path):
+            downloaded_path = mp4_path
+        else:
+            raise FileNotFoundError("Downloaded video file was not found.")
+
+    return downloaded_path
+
+
+
 def download_direct_media(url: str) -> str:
     response = requests.get(url, stream=True, timeout=30)
     response.raise_for_status()
@@ -180,3 +224,41 @@ def process_input(source: str) -> list[dict]:
     except Exception as e:
         raise RuntimeError(f"Audio processing failed: {e}") from None
 
+
+def process_video_input(source: str) -> dict:
+
+    source = source.strip()
+
+    if not source:
+        raise ValueError("Please provide a video URL or local media file.")
+
+    if source.startswith(("http://", "https://")):
+        print("Downloading video...")
+        video_path = download_yt_video(source)
+
+    else:
+        if not os.path.isfile(source):
+            raise FileNotFoundError(f"Input file not found: {source}")
+
+        print("Using local video file...")
+        video_path = source
+
+    try:
+        print("Extracting audio...")
+        wav_path = convert_to_wav(video_path)
+
+        print("Chunking audio...")
+        chunks = chunk_audio(wav_path)
+
+        if not chunks:
+            raise RuntimeError("No audio chunks were generated.")
+
+        print(f"Audio ready — {len(chunks)} chunk(s) created.")
+
+        return {
+            "video_path": video_path,
+            "chunks": chunks
+        }
+
+    except Exception as e:
+        raise RuntimeError(f"Video processing failed: {e}") from None

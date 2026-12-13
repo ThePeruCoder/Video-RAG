@@ -7,7 +7,7 @@ import hashlib
 FRAME_DIR = "frames"
 
 
-def extract_frames(video_path: str, interval: int = 10) -> list[dict]:
+def extract_frames(video_path: str, interval: int = 30) -> list[dict]:
 
     if not os.path.isfile(video_path):
         raise FileNotFoundError(f"Video file not found: {video_path}")

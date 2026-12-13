@@ -28,6 +28,7 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+
 def format_docs(docs):
     print("\n========== RETRIEVED CHUNKS ==========")
 
@@ -36,23 +37,34 @@ def format_docs(docs):
     for i, doc in enumerate(docs, 1):
         metadata = doc.metadata
 
-        print(f"\n--- Chunk {i} ---")
+        source_type = metadata.get("source_type", "transcript")
+        source_label = (
+            "Visual description"
+            if source_type == "visual"
+            else "Video transcript"
+        )
+
+        print(f"\n--- Chunk {i} ({source_label}) ---")
         print(f"Metadata: {metadata}")
         print(doc.page_content)
 
         start = metadata.get("start_seconds")
         end = metadata.get("end_seconds")
 
-        if start is not None and end is not None:
-            timestamp = (
-                f"[Timestamp: {format_timestamp(start)} - "
-                f"{format_timestamp(end)}]"
-            )
+        if start is not None:
+            timestamp = f"[Timestamp: {format_timestamp(start)}"
+
+            if end is not None and end != start:
+                timestamp += f" - {format_timestamp(end)}"
+
+            timestamp += "]"
         else:
             timestamp = "[Timestamp unavailable]"
 
         formatted_chunks.append(
-            f"{timestamp}\n{doc.page_content}"
+            f"[Source: {source_label}]\n"
+            f"{timestamp}\n"
+            f"{doc.page_content}"
         )
 
     print("======================================\n")
@@ -64,33 +76,37 @@ def get_prompt():
     return ChatPromptTemplate.from_messages([
         (
             "system",
-            """You are an expert Video Knowledge Assistant.
+            """You are an expert Multimodal Video Knowledge Assistant.
 
-Answer the user's question based ONLY on the retrieved video
-transcript context provided below.
+Answer the user's question using ONLY the retrieved context.
 
-The transcript may contain educational content, tutorials,
-lectures, interviews, demonstrations, or discussions.
+The context may contain:
+1. Video transcript: spoken words and dialogue.
+2. Visual descriptions: visible objects, diagrams, charts,
+   slides, tables, demonstrations, and on-screen text.
 
-If the answer is not found in the context, say:
-"I could not find this information in the video transcript."
+Use both sources when relevant.
+
+If the answer is not supported by the retrieved context, say:
+"I could not find this information in the video."
 
 Always be concise, accurate, and precise.
-Do not invent information.
+Do not invent information or make unsupported assumptions.
 
-Cite every factual claim using the start timestamp
-of its supporting chunk.
+Cite every factual claim using the timestamp of its
+supporting context.
 
 Use square brackets exactly like this: [MM:SS].
 Never use Unicode brackets such as 【】.
 Use only timestamps present in the retrieved context.
 Never invent or calculate timestamps.
 
-Context from video transcript:
+Context from video:
 {context}"""
         ),
         ("human", "{question}"),
     ])
+
 
 
 def create_rag_chain(video_id: str):
