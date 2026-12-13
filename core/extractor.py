@@ -3,7 +3,8 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 import os 
-
+import time
+from groq import RateLimitError
 
 def get_llm():
     return ChatGroq(
@@ -13,41 +14,66 @@ def get_llm():
     )
 
 
-def build_chain(system_prompt : str):
+def build_chain(system_prompt: str):
     llm = get_llm()
-    return (
-        RunnablePassthrough() | RunnableLambda(lambda x : {"text" : x}) |ChatPromptTemplate.from_messages([
-        ("system", system_prompt),
-        ("human","{text}"),
-    ]) | llm |StrOutputParser()
+
+    chain = (
+        RunnablePassthrough()
+        | RunnableLambda(lambda x: {"text": x})
+        | ChatPromptTemplate.from_messages([
+            ("system", system_prompt),
+            ("human", "{text}"),
+        ])
+        | llm
+        | StrOutputParser()
     )
+
+    return chain
+
+def invoke_with_retry(chain, transcript: str) -> str:
+    for attempt in range(3):
+        try:
+            return chain.invoke(transcript)
+
+        except RateLimitError:
+            if attempt == 2:
+                raise
+
+            wait_time = 2 ** (attempt + 1)
+            print(f"Rate limit reached. Retrying in {wait_time}s...")
+            time.sleep(wait_time)
 
 def extract_action_items(transcript:str)->str:
     chain = build_chain(
-         "You are an expert meeting analyst. From the meeting transcript, "
-        "extract all action items. For each provide:\n"
-        "- Task description\n"
-        "- Owner (who is responsible)\n"
-        "- Deadline (if mentioned, else write 'Not specified')\n\n"
-        "Format as a numbered list. If none found say 'No action items found.'"
+         """You are an expert video content analyst. From the video transcript,
+extract any explicit tasks, recommendations, or actions suggested.
+Do not interpret general explanations or suggestions as assigned tasks.
+For each provide:
+- Task description
+- Owner (if mentioned, otherwise 'Not specified')
+- Deadline (if mentioned, otherwise 'Not specified')
+
+Format as a numbered list. If none found, say 'No action items found.'"""
     )
 
-    return chain.invoke(transcript)
+    return invoke_with_retry(chain,transcript)
 
 
 def extract_key_decisions(transcript: str) -> str:
     chain = build_chain(
-        "You are an expert meeting analyst. From the meeting transcript, "
-        "extract all key decisions made. Format as a numbered list. "
-        "If none found say 'No key decisions found.'"
+        """You are an expert video content analyst. Extract the important
+decisions, conclusions, or recommendations explicitly stated in the video.
+Format as a numbered list.
+If none found, say 'No key points found.'"""
     )
-    return chain.invoke(transcript)
+    return invoke_with_retry(chain,transcript)
 
 
 def extract_questions(transcript: str) -> str:
     chain = build_chain(
-        "From the meeting transcript, extract all unresolved questions "
-        "or topics needing follow-up. Format as a numbered list. "
-        "If none found say 'No open questions found.'"
+        """From the video transcript, extract unanswered questions,
+unresolved topics, or issues explicitly identified for further investigation.
+Format as a numbered list.
+If none found, say 'No open questions found.'"""
     )
-    return chain.invoke(transcript)
+    return invoke_with_retry(chain,transcript)

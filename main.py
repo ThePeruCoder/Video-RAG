@@ -8,12 +8,13 @@ from core.rag import build_rag_chain, ask_question
 
 load_dotenv()
 
-def run_pipeline(source :str, language :str = "english") -> dict:
+def run_pipeline(source :str) -> dict:
     print("starting AI Video Assistant")
 
     chunks = process_input(source)
 
-    transcript = transcribe_all(chunks,language)
+    transcription = transcribe_all(chunks)
+    transcript = transcription["text"]
     print(f"raw transcription (first 300 characters ) {transcript[:300]}")
 
     title = generate_title(transcript)
@@ -25,7 +26,7 @@ def run_pipeline(source :str, language :str = "english") -> dict:
     decisions = extract_key_decisions(transcript)
     questions = extract_questions(transcript)
     
-    rag_chain = build_rag_chain(transcript)
+    rag_chain = build_rag_chain(transcript,transcription["segments"])
 
     return {
         "title": title,
@@ -35,13 +36,13 @@ def run_pipeline(source :str, language :str = "english") -> dict:
         "key_decisions": decisions,
         "open_questions": questions,
         "rag_chain": rag_chain,
+        "transcript_segments": transcription["segments"],
     }
 
 if __name__ == "__main__":
     # CLI entry point
     source = input("Enter YouTube URL or local file path: ").strip()
-    language = input("Language (english/hinglish): ").strip() or "english"
-    result = run_pipeline(source, language)
+    result = run_pipeline(source)
 
     print("\n" + "=" * 60)
     print(f"📌 Title: {result['title']}")

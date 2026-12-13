@@ -3,13 +3,10 @@ pydub
 ffmpeg-python              
 openai-whisper          
 torch                     
-torchaudio                 
-deep-translator           
+torchaudio                            
 langchain
 langchain-core
-langchain-community
-langchain-mistralai        
-mistralai                  
+langchain-community                  
 chromadb                  
 sentence-transformers      
 langchain-huggingface      
@@ -23,4 +20,4 @@ fpdf2
 python-dotenv              
 numpy
 tqdm                      
-requests
+groq

@@ -1,121 +1,138 @@
-import whisper
+"""Cloud-based English transcription using Groq Whisper."""
+
 import os
-import requests
-from pydub import AudioSegment
+from typing import Any
 
-# Sarvam's sync STT-translate API rejects audio longer than 30s.
-# We slice each chunk into 25s pieces (with a 5s safety margin) before sending.
-SARVAM_PIECE_SECONDS = 25
+from groq import Groq
 
+DEFAULT_GROQ_STT_MODEL = "whisper-large-v3-turbo"
+MAX_AUDIO_BYTES = 24_000_000
 
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
-
-
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
-SARVAM_STT_TRANSLATE_URL = "https://api.sarvam.ai/speech-to-text-translate"
-SARVAM_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
-
-_model = None
+_client = None
+_client_api_key = None
 
 
-def load_model():
-
-    global _model  
-
-    if _model is None: 
-        print(f"Loading Whisper model: {WHISPER_MODEL} ...")
-        _model = whisper.load_model(WHISPER_MODEL) 
-        print("Whisper model loaded.")
-    return _model 
+def get_stt_model() -> str:
+    return os.getenv("GROQ_STT_MODEL", DEFAULT_GROQ_STT_MODEL)
 
 
-def transcribe_chunk_whisper(chunk_path: str) -> str:
+def get_groq_client():
+    global _client, _client_api_key
 
-    model = load_model()  
+    api_key = os.getenv("GROQ_API_KEY")
 
-    result = model.transcribe(chunk_path, task="transcribe")  
-    return result["text"]  
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is missing from .env")
+
+    if _client is None or _client_api_key != api_key:
+        _client = Groq(api_key=api_key)
+        _client_api_key = api_key
+
+    return _client
 
 
-def _send_to_sarvam(piece_path: str) -> str:
-    """Send one ≤30s WAV file to Sarvam and return the English transcript."""
-    headers = {"api-subscription-key": SARVAM_API_KEY}
+def get_field(value: Any, name: str, default=None):
+    if isinstance(value, dict):
+        return value.get(name, default)
 
-    with open(piece_path, "rb") as f:
-        files = {"file": (os.path.basename(piece_path), f, "audio/wav")}
-        data = {"model": SARVAM_MODEL, "with_diarization": "false"}
-        response = requests.post(
-            SARVAM_STT_TRANSLATE_URL,
-            headers=headers,
-            files=files,
-            data=data,
-            timeout=120,
+    return getattr(value, name, default)
+
+
+def transcribe_chunk(
+    chunk_path: str,
+    start_seconds: float = 0.0
+) -> dict:
+
+    file_size = os.path.getsize(chunk_path)
+
+    if file_size > MAX_AUDIO_BYTES:
+        raise ValueError(
+            f"Audio chunk exceeds the safe upload limit: "
+            f"{file_size / (1024 * 1024):.1f} MB"
         )
 
-    if not response.ok:
-        print(f"\n❌ Sarvam returned {response.status_code}")
-        print(f"Response body: {response.text}\n")
-        response.raise_for_status()
+    client = get_groq_client()
 
-    return response.json().get("transcript", "")
+    with open(chunk_path, "rb") as audio_file:
+        response = client.audio.transcriptions.create(
+            file=(
+                os.path.basename(chunk_path),
+                audio_file,
+                "audio/wav"
+            ),
+            model=get_stt_model(),
+            language="en",
+            response_format="verbose_json",
+            timestamp_granularities=["segment"],
+            temperature=0.0
+        )
+
+    raw_segments = get_field(response, "segments", []) or []
+
+    segments = []
+
+    for segment in raw_segments:
+        text = (get_field(segment, "text", "") or "").strip()
+
+        if not text:
+            continue
+
+        start = get_field(segment, "start")
+        end = get_field(segment, "end")
+
+        segments.append({
+            "start": (
+                round(start_seconds + float(start), 3)
+                if start is not None else None
+            ),
+            "end": (
+                round(start_seconds + float(end), 3)
+                if end is not None else None
+            ),
+            "text": text
+        })
+
+    text = (get_field(response, "text", "") or "").strip()
+
+    if not text and segments:
+        text = " ".join(segment["text"] for segment in segments)
+
+    return {
+        "text": text,
+        "segments": segments
+    }
 
 
-def transcribe_chunk_sarvam(chunk_path: str) -> str:
-    """
-    Sarvam sync API only accepts ≤30s audio. We split this chunk into
-    25-second pieces, send each separately, and join the transcripts.
-    """
-    if not SARVAM_API_KEY:
-        raise RuntimeError("SARVAM_API_KEY is not set in environment / .env")
+def transcribe_all(chunks: list[dict]) -> dict:
 
-    audio = AudioSegment.from_wav(chunk_path)
-    piece_ms = SARVAM_PIECE_SECONDS * 1000
+    if not chunks:
+        raise ValueError("No audio chunks provided.")
 
-    full_text = ""
-    total_pieces = (len(audio) + piece_ms - 1) // piece_ms
+    print(
+        f"Using Groq API ({get_stt_model()}) "
+        "for English transcription."
+    )
 
-    for i, start in enumerate(range(0, len(audio), piece_ms)):
-        piece = audio[start: start + piece_ms]
-        piece_path = f"{chunk_path}_sv_{i}.wav"
-        piece.export(piece_path, format="wav")
+    full_text_parts = []
+    all_segments = []
 
-        try:
-            print(f"  → Sarvam piece {i + 1}/{total_pieces} ...")
-            full_text += _send_to_sarvam(piece_path) + " "
-        finally:
-            if os.path.exists(piece_path):
-                os.remove(piece_path)
+    for index, chunk in enumerate(chunks, start=1):
 
-    return full_text.strip()
+        print(f"Transcribing chunk {index}/{len(chunks)} with Groq...")
 
-   
+        result = transcribe_chunk(
+            chunk["path"],
+            start_seconds=chunk["start_seconds"]
+        )
 
-def transcribe_chunk(chunk_path: str, language: str = "english") -> str:
-    """
-    Route one chunk to Whisper or Sarvam depending on language choice.
-    - english  → Whisper (local model)
-    - hinglish → Sarvam (translates to English while transcribing)
-    """
-    if language.lower() == "hinglish":
-        return transcribe_chunk_sarvam(chunk_path)
-    return transcribe_chunk_whisper(chunk_path)
+        if result["text"]:
+            full_text_parts.append(result["text"])
 
-
-def transcribe_all(chunks: list, language: str = "english") -> str:
-
-    full_transcript = "" 
-
-    engine = "Sarvam AI" if language.lower() == "hinglish" else "Whisper"
-    print(f"Using {engine} for transcription.")
-
-    for i, chunk in enumerate(chunks):  
-
-        print(f"Transcribing chunk {i + 1}/{len(chunks)}...")
-
-        text = transcribe_chunk(chunk, language=language)  
-
-        full_transcript += text + " "  
+        all_segments.extend(result["segments"])
 
     print("Transcription complete.")
 
-    return full_transcript.strip()  
+    return {
+        "text": " ".join(full_text_parts).strip(),
+        "segments": all_segments
+    }

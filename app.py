@@ -338,8 +338,6 @@ with st.sidebar:
     st.markdown('<span class="badge badge-purple">Input</span>', unsafe_allow_html=True)
     source = st.text_input("YouTube URL or File Path", placeholder="https://youtube.com/watch?v=... or /path/to/file.mp4")
 
-    language = st.selectbox("Language", ["english", "hinglish"], index=0)
-
     run_btn = st.button("⚡  Analyse", use_container_width=True)
 
     if st.session_state.pipeline_done:
@@ -384,7 +382,8 @@ if run_btn:
             update_step("audio", "done")
 
             update_step("transcript", "active")
-            transcript = transcribe_all(chunks, language)
+            transcription = transcribe_all(chunks)
+            transcript = transcription["text"]
             update_step("transcript", "done")
 
             update_step("title", "active")
@@ -413,6 +412,7 @@ if run_btn:
                 "key_decisions": decisions,
                 "open_questions": questions,
                 "rag_chain": rag_chain,
+                "transcript_segments": transcription["segments"]
             }
             st.session_state.pipeline_done = True
             progress_placeholder.success("✅ Analysis complete!")

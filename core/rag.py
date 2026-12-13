@@ -12,12 +12,46 @@ def get_llm():
         temperature=0.3
     )
 
+def format_timestamp(seconds: float) -> str:
+    total_seconds = int(seconds)
+    minutes, seconds = divmod(total_seconds, 60)
+    return f"{minutes:02d}:{seconds:02d}"
+
 def format_docs(docs):
-    return "\n\n".join([doc.page_content for doc in docs])
+    print("\n========== RETRIEVED CHUNKS ==========")
 
-def build_rag_chain(transcript:str):
+    formatted_chunks = []
 
-    vector_store = build_vector_store(transcript)
+    for i, doc in enumerate(docs, 1):
+        metadata = doc.metadata
+
+        print(f"\n--- Chunk {i} ---")
+        print(f"Metadata: {metadata}")
+        print(doc.page_content)
+
+        start = metadata.get("start_seconds")
+        end = metadata.get("end_seconds")
+
+        if start is not None and end is not None:
+            timestamp = (
+               f"[Timestamp: {format_timestamp(start)} - "
+               f"{format_timestamp(end)}]"
+            )
+        else:
+            timestamp = "[Timestamp unavailable]"
+
+        formatted_chunks.append(
+            f"{timestamp}\n{doc.page_content}"
+        )
+
+    print("======================================\n")
+
+    return "\n\n".join(formatted_chunks)
+
+
+def build_rag_chain(transcript: str, segments: list[dict] | None = None) :
+
+    vector_store = build_vector_store(transcript,segments)
 
     retriever = get_retriever(vector_store, k = 4)
 
@@ -27,16 +61,30 @@ def build_rag_chain(transcript:str):
 
         [(
             "system",
-            """You are an expert meeting assistant. Answer the user's question 
-based ONLY on the meeting transcript context provided below.
+            """You are an expert Video Knowledge Assistant.
 
-If the answer is not found in the context, say: 
-"I could not find this information in the meeting transcript."
+Answer the user's question based ONLY on the retrieved video
+transcript context provided below.
 
-Always be concise and precise. If quoting someone, mention it clearly.
+The transcript may contain educational content, tutorials,
+lectures, interviews, demonstrations, or discussions.
 
-Context from meeting transcript:
-{context}""",
+If the answer is not found in the context, say:
+"I could not find this information in the video transcript."
+
+Always be concise, accurate, and precise.
+Do not invent information.
+
+Cite every factual claim using the start timestamp
+of its supporting chunk.
+
+Use square brackets exactly like this: [MM:SS].
+Never use Unicode brackets such as 【】.
+Use only timestamps present in the retrieved context.
+Never invent or calculate timestamps.
+
+Context from video transcript:
+{context}"""
         ),
         ("human", "{question}"),
     ]
@@ -57,21 +105,35 @@ Context from meeting transcript:
 
 def load_rag_chain():
     vector_store = load_vector_store()
-    retriver = get_retriever()
+    retriever = get_retriever(vector_store,k=4)
 
     llm = get_llm()
     prompt = ChatPromptTemplate.from_messages([
         (
             "system",
-            """You are an expert meeting assistant. Answer the user's question 
-based ONLY on the meeting transcript context provided below.
+            """You are an expert Video Knowledge Assistant.
 
-If the answer is not found in the context, say: 
-"I could not find this information in the meeting transcript."
+Answer the user's question based ONLY on the retrieved video
+transcript context provided below.
 
-Always be concise and precise. If quoting someone, mention it clearly.
+The transcript may contain educational content, tutorials,
+lectures, interviews, demonstrations, or discussions.
 
-Context from meeting transcript:
+If the answer is not found in the context, say:
+"I could not find this information in the video transcript."
+
+Always be concise, accurate, and precise.
+Do not invent information.
+
+Cite every factual claim using the start timestamp
+of its supporting chunk.
+
+Use square brackets exactly like this: [MM:SS].
+Never use Unicode brackets such as 【】.
+Use only timestamps present in the retrieved context.
+Never invent or calculate timestamps.
+
+Context from video transcript:
 {context}""",
         ),
         ("human", "{question}"),
@@ -79,7 +141,7 @@ Context from meeting transcript:
 
     rag_chain = (
         {
-            "context":  retriver| RunnableLambda(format_docs),
+            "context":  retriever| RunnableLambda(format_docs),
             "question": RunnablePassthrough(),
         }
         | prompt
