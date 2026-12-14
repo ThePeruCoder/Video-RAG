@@ -267,3 +267,120 @@ def index_visual_descriptions(
 
     print(f"Indexed {len(docs)} visual descriptions in Neon.")
     return len(docs)
+
+def index_document(
+    document_id: str,
+    document_name: str,
+    chunks: list[dict]
+) -> int:
+
+    if not chunks:
+        return 0
+
+    docs = [
+        Document(
+            page_content=chunk["content"],
+            metadata={
+                "chunk_index": index,
+                "document_name": document_name,
+                "page_number": chunk["page"],
+                "source_type": "document"
+            }
+        )
+        for index, chunk in enumerate(chunks)
+        if chunk.get("content", "").strip()
+    ]
+
+    if not docs:
+        return 0
+
+    embeddings = VoyageEmbeddings()
+
+    vectors = embeddings.embed_documents(
+        [doc.page_content for doc in docs]
+    )
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            # Replace existing chunks for this document.
+            cur.execute(
+                """
+                DELETE FROM document_chunks
+                WHERE document_id = %s
+                """,
+                (document_id,)
+            )
+
+            for doc, vector in zip(docs, vectors):
+                metadata = doc.metadata
+
+                cur.execute(
+                    """
+                    INSERT INTO document_chunks (
+                        document_id,
+                        document_name,
+                        chunk_index,
+                        content,
+                        embedding,
+                        page_number
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        document_id,
+                        document_name,
+                        metadata["chunk_index"],
+                        doc.page_content,
+                        vector,
+                        metadata["page_number"]
+                    )
+                )
+
+    print(f"Indexed {len(docs)} document chunks in Neon.")
+    return len(docs)
+
+
+def search_similar_document_chunks(
+    question: str,
+    document_id: str,
+    k: int = 4
+) -> list[Document]:
+
+    embeddings = VoyageEmbeddings()
+    query_vector = Vector(embeddings.embed_query(question))
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute(
+                """
+                SELECT
+                    content,
+                    chunk_index,
+                    document_name,
+                    page_number,
+                    embedding <=> %s AS distance
+                FROM document_chunks
+                WHERE document_id = %s
+                ORDER BY embedding <=> %s
+                LIMIT %s
+                """,
+                (query_vector, document_id, query_vector, k)
+            )
+
+            rows = cur.fetchall()
+
+    return [
+        Document(
+            page_content=row[0],
+            metadata={
+                "chunk_index": row[1],
+                "document_name": row[2],
+                "page_number": row[3],
+                "source_type": "document",
+                "distance": float(row[4])
+            }
+        )
+        for row in rows
+    ]

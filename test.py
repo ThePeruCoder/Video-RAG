@@ -1,100 +1,134 @@
 
 from unittest.mock import patch
 
-from core.vision_analyzer import describe_frames
+from langchain_core.documents import Document
+from langchain_core.runnables import RunnableLambda
+
+import core.rag as rag
 
 
-def test_all_frames_succeed():
-    frames = [
-        {"path": "frame1.jpg", "timestamp": 0},
-        {"path": "frame2.jpg", "timestamp": 30},
+def test_document_formatting():
+    docs = [
+        Document(
+            page_content="Transformers use self-attention.",
+            metadata={
+                "document_name": "transformers.pdf",
+                "page_number": 3
+            }
+        ),
+        Document(
+            page_content="Attention computes relationships between tokens.",
+            metadata={
+                "document_name": "transformers.pdf",
+                "page_number": 4
+            }
+        )
     ]
 
-    results = [
-        {"timestamp": 0, "description": "A person speaking."},
-        {"timestamp": 30, "description": "A diagram on screen."},
+    result = rag.format_document_docs(docs)
+
+    assert "[Document: transformers.pdf, Page/Slide: 3]" in result
+    assert "[Document: transformers.pdf, Page/Slide: 4]" in result
+    assert "Transformers use self-attention." in result
+    assert "Attention computes relationships between tokens." in result
+
+    print("PASS: Document formatting and citations")
+
+
+def test_empty_document_formatting():
+    result = rag.format_document_docs([])
+
+    assert result == ""
+
+    print("PASS: Empty document formatting")
+
+
+def test_document_prompt():
+    prompt = rag.get_document_prompt()
+
+    messages = prompt.format_messages(
+        context="[Document: notes.pdf, Page/Slide: 2]\nTest content",
+        question="What is this about?"
+    )
+
+    system_message = messages[0].content
+
+    assert "Document Knowledge Assistant" in system_message
+    assert "ONLY the retrieved document context" in system_message
+    assert "[Document: filename, Page/Slide: N]" in system_message
+    assert "notes.pdf" in system_message
+    assert "What is this about?" in messages[1].content
+
+    print("PASS: Document-specific prompt")
+
+
+def test_document_rag_chain():
+    retrieved_docs = [
+        Document(
+            page_content="Transformers use self-attention.",
+            metadata={
+                "document_name": "transformers.pdf",
+                "page_number": 5,
+                "source_type": "document"
+            }
+        )
     ]
 
-    with patch(
-        "core.vision_analyzer.describe_frame",
-        side_effect=results
+    retrieval_calls = []
+
+    def mock_retriever(question, document_id, k):
+        retrieval_calls.append((question, document_id, k))
+        return retrieved_docs
+
+    def mock_llm(prompt_value):
+        messages = prompt_value.to_messages()
+        system_message = messages[0].content
+
+        assert "Document Knowledge Assistant" in system_message
+        assert "Transformers use self-attention." in system_message
+        assert "[Document: transformers.pdf, Page/Slide: 5]" in system_message
+
+        return "Transformers use self-attention. [Document: transformers.pdf, Page/Slide: 5]"
+
+    with (
+        patch.object(rag, "search_similar_document_chunks", side_effect=mock_retriever),
+        patch.object(rag, "search_similar_chunks", side_effect=AssertionError(
+            "Document chain must not call video retrieval."
+        )),
+        patch.object(rag, "get_llm", return_value=RunnableLambda(mock_llm))
     ):
-        descriptions = describe_frames(frames)
+        chain = rag.create_document_rag_chain("document-123")
+        answer = chain.invoke("What do transformers use?")
 
-    assert descriptions == results
-    assert len(descriptions) == 2
-
-    print("PASS: All frames analyzed successfully")
-
-
-def test_failed_frame_is_skipped():
-    frames = [
-        {"path": "frame1.jpg", "timestamp": 0},
-        {"path": "frame2.jpg", "timestamp": 30},
-        {"path": "frame3.jpg", "timestamp": 60},
+    assert answer.startswith("Transformers use self-attention.")
+    assert retrieval_calls == [
+        ("What do transformers use?", "document-123", 4)
     ]
 
-    def mock_describe(image_path, timestamp):
-        if timestamp == 30:
-            raise Exception("429 RESOURCE_EXHAUSTED")
-
-        return {
-            "timestamp": timestamp,
-            "description": f"Description at {timestamp}s"
-        }
-
-    with patch(
-        "core.vision_analyzer.describe_frame",
-        side_effect=mock_describe
-    ):
-        descriptions = describe_frames(frames)
-
-    assert len(descriptions) == 2
-    assert descriptions[0]["timestamp"] == 0
-    assert descriptions[1]["timestamp"] == 60
-
-    print("PASS: Failed frame skipped and remaining frames processed")
+    print("PASS: Document RAG chain and isolated retrieval")
 
 
-def test_all_frames_fail():
-    frames = [
-        {"path": "frame1.jpg", "timestamp": 0},
-        {"path": "frame2.jpg", "timestamp": 30},
-    ]
+def test_missing_document_id():
+    try:
+        rag.create_document_rag_chain("")
+    except ValueError as error:
+        assert "document_id is required" in str(error)
+    else:
+        raise AssertionError("Expected ValueError for missing document_id")
 
-    with patch(
-        "core.vision_analyzer.describe_frame",
-        side_effect=Exception("API unavailable")
-    ):
-        descriptions = describe_frames(frames)
-
-    assert descriptions == []
-
-    print("PASS: Handles all frames failing")
-
-
-def test_fatal_errors_propagate():
-    frames = [
-        {"path": "missing.jpg", "timestamp": 0},
-    ]
-
-    with patch(
-        "core.vision_analyzer.describe_frame",
-        side_effect=FileNotFoundError("Frame not found")
-    ):
-        try:
-            describe_frames(frames)
-            assert False, "Expected FileNotFoundError"
-        except FileNotFoundError:
-            pass
-
-    print("PASS: Fatal input errors propagate")
+    print("PASS: Missing document ID handling")
 
 
 if __name__ == "__main__":
-    test_all_frames_succeed()
-    test_failed_frame_is_skipped()
-    test_all_frames_fail()
-    test_fatal_errors_propagate()
+    tests = [
+        test_document_formatting,
+        test_empty_document_formatting,
+        test_document_prompt,
+        test_document_rag_chain,
+        test_missing_document_id
+    ]
+
+    for test in tests:
+        test()
 
     print("\nALL TESTS PASSED!")

@@ -9,6 +9,7 @@ from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from core.neon_vector_store import (
     index_transcript,
     search_similar_chunks,
+    search_similar_document_chunks,
 )
 
 
@@ -177,3 +178,66 @@ def ask_question(rag_chain, question: str) -> str:
     print(f"Answer: {answer}")
 
     return answer
+
+def format_document_docs(docs):
+    formatted_chunks = []
+
+    for doc in docs:
+        metadata = doc.metadata
+        document_name = metadata.get("document_name", "Unknown document")
+        page = metadata.get("page_number", "Unknown")
+
+        formatted_chunks.append(
+            f"[Document: {document_name}, Page/Slide: {page}]\n"
+            f"{doc.page_content}"
+        )
+
+    return "\n\n".join(formatted_chunks)
+
+
+def get_document_prompt():
+    return ChatPromptTemplate.from_messages([
+        (
+            "system",
+            """You are an expert Document Knowledge Assistant.
+Answer the user's question using ONLY the retrieved document context.
+If the answer is not supported by the retrieved context, say:
+"I could not find this information in the document."
+Be concise, accurate, and precise.
+Do not invent information or make unsupported assumptions.
+Cite every factual claim using its supporting document
+name and page/slide number.
+Use this exact format:
+[Document: filename, Page/Slide: N]
+
+Document context:
+{context}"""
+        ),
+        ("human", "{question}"),
+    ])
+
+
+def create_document_rag_chain(document_id: str):
+    if not document_id:
+        raise ValueError("document_id is required.")
+
+    llm = get_llm()
+    prompt = get_document_prompt()
+
+    retriever = RunnableLambda(
+        lambda question: search_similar_document_chunks(
+            question, document_id, k=4
+        )
+    )
+
+    rag_chain = (
+        {
+            "context": retriever | RunnableLambda(format_document_docs),
+            "question": RunnablePassthrough()
+        }
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+
+    return rag_chain
