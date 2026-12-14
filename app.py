@@ -715,11 +715,13 @@ if run_btn:
                     "✂️ Splitting document into chunks..."
                 )
 
-                document_chunks = chunk_document(
+                chunked_document = chunk_document(
                     pages,
                     document_name
                 )
 
+                document_chunks = chunked_document["children"]
+                
                 if not document_chunks:
                     raise ValueError(
                         "No content could be extracted from this document."
@@ -733,7 +735,7 @@ if run_btn:
                 indexed_count = index_document(
                     document_id,
                     document_name,
-                    document_chunks
+                    chunked_document
                 )
 
                 # 4. Create independent document RAG chain

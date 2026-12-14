@@ -1,5 +1,6 @@
 
 import os
+import re
 
 import pymupdf
 from docx import Document as DocxDocument
@@ -33,7 +34,9 @@ def process_document(file_path: str) -> list[dict]:
                 if text.strip():
                     pages.append({
                         "page": index,
-                        "content": text.strip()
+                        "content": text.strip(),
+                        "section": None,
+                        "heading_level": None
                     })
         finally:
             document.close()
@@ -42,23 +45,53 @@ def process_document(file_path: str) -> list[dict]:
         document = DocxDocument(file_path)
 
         content = []
+        current_section = None
+        current_heading_level = None
 
         for paragraph in document.paragraphs:
-            if paragraph.text.strip():
-                content.append(paragraph.text.strip())
+            text = paragraph.text.strip()
+
+            if not text:
+                continue
+
+            style_name = paragraph.style.name if paragraph.style else ""
+
+            heading_match = re.fullmatch(
+                r"Heading\s+(\d+)",
+                style_name,
+                re.IGNORECASE
+            )
+
+            if heading_match:
+                current_section = text
+                current_heading_level = int(heading_match.group(1))
+
+            content.append({
+                "text": text,
+                "section": current_section,
+                "heading_level": current_heading_level
+            })
 
         for table in document.tables:
             for row in table.rows:
-                content.append(
-                    " | ".join(cell.text.strip() for cell in row.cells)
+                text = " | ".join(
+                    cell.text.strip() for cell in row.cells
                 )
 
-        text = "\n".join(content)
+                if text.strip():
+                    content.append({
+                        "text": text,
+                        "section": current_section,
+                        "heading_level": current_heading_level
+                    })
 
-        if text.strip():
+        if content:
             pages.append({
                 "page": 1,
-                "content": text.strip()
+                "content": "\n".join(item["text"] for item in content),
+                "section": None,
+                "heading_level": None,
+                "elements": content
             })
 
     elif extension == ".pptx":
@@ -66,26 +99,36 @@ def process_document(file_path: str) -> list[dict]:
 
         for index, slide in enumerate(presentation.slides, 1):
             content = []
+            title = None
+
+            if slide.shapes.title:
+                title = slide.shapes.title.text.strip() or None
 
             for shape in slide.shapes:
                 if shape.has_text_frame and shape.text.strip():
-                    content.append(shape.text.strip())
+                    text = shape.text.strip()
+
+                    if text != title:
+                        content.append(text)
 
                 if shape.has_table:
                     for row in shape.table.rows:
                         content.append(
                             " | ".join(
-                                cell.text.strip()
-                                for cell in row.cells
+                                cell.text.strip() for cell in row.cells
                             )
                         )
 
             text = "\n".join(content)
 
-            if text.strip():
+            if title or text.strip():
                 pages.append({
                     "page": index,
-                    "content": text.strip()
+                    "content": "\n".join(
+                        part for part in [title, text] if part
+                    ),
+                    "section": title,
+                    "heading_level": 1 if title else None
                 })
 
     else:
@@ -93,10 +136,39 @@ def process_document(file_path: str) -> list[dict]:
             text = file.read()
 
         if text.strip():
-            pages.append({
-                "page": 1,
-                "content": text.strip()
-            })
+            if extension == ".md":
+                elements = []
+                current_section = None
+                current_heading_level = None
+
+                for line in text.splitlines():
+                    heading_match = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
+
+                    if heading_match:
+                        current_heading_level = len(heading_match.group(1))
+                        current_section = heading_match.group(2).strip()
+
+                    if line.strip():
+                        elements.append({
+                            "text": line.strip(),
+                            "section": current_section,
+                            "heading_level": current_heading_level
+                        })
+
+                pages.append({
+                    "page": 1,
+                    "content": text.strip(),
+                    "section": None,
+                    "heading_level": None,
+                    "elements": elements
+                })
+            else:
+                pages.append({
+                    "page": 1,
+                    "content": text.strip(),
+                    "section": None,
+                    "heading_level": None
+                })
 
     if not pages:
         raise ValueError("No extractable text found in document.")

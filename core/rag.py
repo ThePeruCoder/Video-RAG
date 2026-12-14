@@ -9,7 +9,7 @@ from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from core.neon_vector_store import (
     index_transcript,
     search_similar_chunks,
-    search_similar_document_chunks,
+    search_hybrid_document_chunks,
 )
 
 
@@ -21,6 +21,39 @@ def get_llm():
         groq_api_key=os.getenv("GROQ_API_KEY"),
         temperature=0.3
     )
+
+
+def rewrite_document_query(question: str) -> str:
+    if not question.strip():
+        return question
+
+    prompt = ChatPromptTemplate.from_messages([
+        (
+            "system",
+            """You are a search query optimizer for document retrieval.
+
+Rewrite the user's question into a standalone search query.
+
+Rules:
+- Preserve the original intent.
+- Resolve references like "it", "they", and "that".
+- Include important technical terms.
+- Do not answer the question.
+- Return only the rewritten query.
+- Keep it concise."""
+        ),
+        ("human", "{question}")
+    ])
+
+    chain = prompt | get_llm() | StrOutputParser()
+
+    try:
+        rewritten = chain.invoke({"question": question}).strip()
+        return rewritten if rewritten else question
+    except Exception as error:
+        print(f"Query rewriting failed: {error}")
+        return question
+
 
 
 def format_timestamp(seconds: float) -> str:
@@ -217,18 +250,34 @@ Document context:
     ])
 
 
-def create_document_rag_chain(document_id: str):
+
+
+def create_document_rag_chain(
+    document_id: str,
+    section: str | None = None,
+    heading_level: int | None = None
+):
     if not document_id:
         raise ValueError("document_id is required.")
 
     llm = get_llm()
     prompt = get_document_prompt()
 
-    retriever = RunnableLambda(
-        lambda question: search_similar_document_chunks(
-            question, document_id, k=4
+    def retrieve(question: str):
+        rewritten_question = rewrite_document_query(question)
+
+        print(f"Original query: {question}")
+        print(f"Rewritten query: {rewritten_question}")
+
+        return search_hybrid_document_chunks(
+            rewritten_question,
+            document_id,
+            k=4,
+            section=section,
+            heading_level=heading_level
         )
-    )
+
+    retriever = RunnableLambda(retrieve)
 
     rag_chain = (
         {
