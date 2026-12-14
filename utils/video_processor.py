@@ -7,13 +7,43 @@ import hashlib
 FRAME_DIR = "frames"
 
 
-def extract_frames(video_path: str, interval: int = 30) -> list[dict]:
+
+def extract_frames(
+    video_path: str,
+    interval: int = 30,
+    max_frames: int = 20
+) -> list[dict]:
 
     if not os.path.isfile(video_path):
         raise FileNotFoundError(f"Video file not found: {video_path}")
 
     if interval <= 0:
         raise ValueError("Frame interval must be greater than zero.")
+
+    if max_frames <= 0:
+        raise ValueError("Maximum frames must be greater than zero.")
+
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            video_path
+        ],
+        capture_output=True,
+        text=True
+    )
+
+    if probe.returncode != 0:
+        raise RuntimeError("Could not determine video duration.")
+
+    duration = float(probe.stdout.strip())
+
+    effective_interval = max(
+        interval,
+        int(duration / max_frames) + 1
+    )
 
     video_id = hashlib.md5(
         os.path.abspath(video_path).encode()
@@ -31,7 +61,7 @@ def extract_frames(video_path: str, interval: int = 30) -> list[dict]:
     command = [
         "ffmpeg",
         "-i", video_path,
-        "-vf", f"fps=1/{interval}",
+        "-vf", f"fps=1/{effective_interval}",
         "-q:v", "2",
         "-y",
         output_pattern
@@ -52,13 +82,14 @@ def extract_frames(video_path: str, interval: int = 30) -> list[dict]:
         if filename.endswith(".jpg"):
             frames.append({
                 "path": os.path.join(output_dir, filename),
-                "timestamp": index * interval
+                "timestamp": index * effective_interval
             })
 
     if not frames:
         raise RuntimeError("No frames were extracted.")
 
     return frames
+
 
 def detect_scenes(video_path: str, threshold: float = 0.3) -> list[float]:
 
