@@ -2,6 +2,8 @@
 
 A Streamlit-based multimodal AI knowledge assistant for asking questions about videos and documents. Answers are grounded in retrieved content and include source citations: timestamps for videos and page or slide numbers for documents.
 
+**Live Demo:** [https://video-rag-crzcnv6dmrreetxda3vrcz.streamlit.app/](https://video-rag-crzcnv6dmrreetxda3vrcz.streamlit.app/)
+
 ## Overview
 
 VideoRAG provides two independent RAG pipelines through a single Streamlit interface:
