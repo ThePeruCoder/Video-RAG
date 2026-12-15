@@ -59,8 +59,10 @@ def create_chunks(
                     )
                 )
 
-                current_segments = []
-                current_length = 0
+                # Carry the last segment into the next chunk for context.
+                overlap_segment = current_segments[-1]
+                current_segments = [overlap_segment]
+                current_length = len(overlap_segment["text"])
 
             current_segments.append(segment)
             current_length += len(text)
@@ -206,6 +208,162 @@ def search_similar_chunks(
         )
         for row in rows
     ]
+
+
+def search_hybrid_video_chunks(
+    question: str,
+    video_id: str,
+    k: int = 4,
+    candidate_k: int = 10,
+    rrf_constant: int = 60,
+    query_vector: Vector | None = None
+) -> list[Document]:
+
+    if not question.strip() or not video_id:
+        return []
+
+    if k <= 0 or candidate_k <= 0 or rrf_constant <= 0:
+        raise ValueError(
+            "k, candidate_k and rrf_constant must be positive."
+        )
+
+    if query_vector is None:
+        embeddings = VoyageEmbeddings()
+        query_vector = Vector(embeddings.embed_query(question))
+
+    # 1. Vector and keyword retrieval.
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute(
+                """
+                SELECT
+                    id,
+                    content,
+                    chunk_index,
+                    start_seconds,
+                    end_seconds,
+                    source_type,
+                    embedding <=> %s AS distance
+                FROM video_chunks
+                WHERE video_id = %s
+                ORDER BY embedding <=> %s
+                LIMIT %s
+                """,
+                (
+                    query_vector,
+                    video_id,
+                    query_vector,
+                    candidate_k
+                )
+            )
+
+            vector_rows = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT
+                    id,
+                    content,
+                    chunk_index,
+                    start_seconds,
+                    end_seconds,
+                    source_type,
+                    ts_rank_cd(
+                        content_tsv,
+                        websearch_to_tsquery('english', %s)
+                    ) AS rank
+                FROM video_chunks
+                WHERE video_id = %s
+                AND content_tsv @@ websearch_to_tsquery('english', %s)
+                ORDER BY rank DESC
+                LIMIT %s
+                """,
+                (
+                    question,
+                    video_id,
+                    question,
+                    candidate_k
+                )
+            )
+
+            keyword_rows = cur.fetchall()
+
+    # 2. Reciprocal Rank Fusion.
+    fused = {}
+
+    for rank, row in enumerate(vector_rows, start=1):
+        chunk_id = row[0]
+
+        fused[chunk_id] = {
+            "content": row[1],
+            "chunk_index": row[2],
+            "start_seconds": row[3],
+            "end_seconds": row[4],
+            "source_type": row[5],
+            "vector_distance": float(row[6]),
+            "keyword_rank": None,
+            "rrf_score": 1 / (rrf_constant + rank)
+        }
+
+    for rank, row in enumerate(keyword_rows, start=1):
+        chunk_id = row[0]
+
+        if chunk_id not in fused:
+            fused[chunk_id] = {
+                "content": row[1],
+                "chunk_index": row[2],
+                "start_seconds": row[3],
+                "end_seconds": row[4],
+                "source_type": row[5],
+                "vector_distance": None,
+                "keyword_rank": float(row[6]),
+                "rrf_score": 0.0
+            }
+        else:
+            fused[chunk_id]["keyword_rank"] = float(row[6])
+
+        fused[chunk_id]["rrf_score"] += (
+            1 / (rrf_constant + rank)
+        )
+
+    ranked_chunks = sorted(
+        fused.values(),
+        key=lambda item: item["rrf_score"],
+        reverse=True
+    )
+
+    candidate_docs = [
+        Document(
+            page_content=item["content"],
+            metadata={
+                "chunk_index": item["chunk_index"],
+                "start_seconds": item["start_seconds"],
+                "end_seconds": item["end_seconds"],
+                "source_type": item["source_type"],
+                "vector_distance": item["vector_distance"],
+                "keyword_rank": item["keyword_rank"],
+                "rrf_score": item["rrf_score"]
+            }
+        )
+        for item in ranked_chunks
+    ]
+
+    # 3. Rerank fused candidates.
+    results = rerank_documents(
+        question,
+        candidate_docs,
+        k=k
+    )
+
+    print(
+        f"Video hybrid retrieval: "
+        f"{len(vector_rows)} vector + "
+        f"{len(keyword_rows)} keyword candidates; "
+        f"{len(results)} reranked results."
+    )
+
+    return results
 
 
 def index_visual_descriptions(

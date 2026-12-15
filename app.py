@@ -415,31 +415,17 @@ def render_step_bar(label: str, key: str, icon: str):
     """, unsafe_allow_html=True)
 
 
+
 def render_chat_history(history):
     if not history:
         return
 
-    chat_html = '<div class="chat-container">'
-
     for msg in history:
-        if msg["role"] == "user":
-            chat_html += f"""
-            <div class="chat-msg" style="align-items:flex-end">
-                <span class="chat-label user-label">You</span>
-                <div class="chat-bubble user-bubble">{msg['content']}</div>
-            </div>
-            """
-        else:
-            chat_html += f"""
-            <div class="chat-msg" style="align-items:flex-start">
-                <span class="chat-label bot-label">🤖 Assistant</span>
-                <div class="chat-bubble bot-bubble">{msg['content']}</div>
-            </div>
-            """
+        role = "user" if msg["role"] == "user" else "assistant"
 
-    chat_html += '</div>'
+        with st.chat_message(role):
+            st.markdown(msg["content"])
 
-    st.markdown(chat_html, unsafe_allow_html=True)
 
 
 # ─── Sidebar ────────────────────────────────────────────────────────────────────
@@ -970,10 +956,7 @@ elif mode == "Document" and st.session_state.document_result:
 
     if send_btn and user_input.strip():
         with st.spinner("Searching document and generating answer..."):
-            answer = ask_question(
-                r["rag_chain"],
-                user_input.strip()
-            )
+            answer = r["rag_chain"].invoke(user_input.strip())
 
         st.session_state.document_chat_history.append({
             "role": "user",

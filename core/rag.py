@@ -10,6 +10,7 @@ from core.neon_vector_store import (
     index_transcript,
     search_similar_chunks,
     search_hybrid_document_chunks,
+    search_hybrid_video_chunks,
 )
 
 
@@ -148,10 +149,11 @@ def create_rag_chain(video_id: str):
     prompt = get_prompt()
 
     retriever = RunnableLambda(
-        lambda question: search_similar_chunks(
+        lambda question: search_hybrid_video_chunks(
             question,
             video_id,
-            k=4
+            k=4,
+            candidate_k=10
         )
     )
 
