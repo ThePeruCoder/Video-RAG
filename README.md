@@ -47,14 +47,14 @@ Ask questions about a video or a document and get answers that point back to whe
 
 ## What you can do
 
--  **Ask a video.** Questions draw on the transcript and on descriptions of sampled frames, so you can ask about what is said and what is shown. Click a timestamp in an answer and the player jumps there.
+-  **Ask a video.** Questions draw on the transcript and on visual descriptions, so you can ask about what is said and what is shown. Click a timestamp in an answer and the player jumps there.
 -  **Get a briefing.** Each video gets a title, summary, action items, key decisions and open questions, which you can download as Markdown.
 -  **Ask a document.** Upload a PDF, DOCX, PPTX, TXT or Markdown file. Answers cite the document and the page or slide.
 -  **Hybrid retrieval.** Vector search and keyword search are merged with Reciprocal Rank Fusion, then reranked with FlashRank.
 -  **Parent-child chunks for documents.** Small chunks are searched for precision, and the larger chunk around the match is what the model reads.
 -  **No guessing.** If the retrieved text doesn't support an answer, the model is instructed to say it couldn't find the information.
 
-**Before you run it yourself:** it depends on four hosted services (Groq, Gemini, Voyage AI and a Neon database), you create the database tables yourself, and video transcription is English only. See [Limitations](#limitations).
+**Before you run it yourself:** it depends on four hosted services (Groq, Gemini, Voyage AI and a Neon database), you create the database tables yourself, and local and direct-file transcription is English only. See [Limitations](#limitations).
 
 ## How it works
 
@@ -114,8 +114,12 @@ flowchart TB
         VF["FlashRank Reranking"]
         VA["Groq Answer Generation"]
 
-        VI --> A1
-        VI --> V1
+        VI -->|Public YouTube URL| YT["Gemini video understanding"]
+        YT -->|Speech| A3
+        YT --> VB
+        YT -->|Visual descriptions| VE
+        VI -->|Other media| A1
+        VI -->|Other media| V1
         A2 --> VB
         A3 --> VE
         V2 --> VE
@@ -182,12 +186,14 @@ Create a `.env` file in the project root (it is listed in `.gitignore`):
 
 ```dotenv
 GROQ_API_KEY=       # transcription, answers, briefing, query rewriting
-GEMINI_API_KEY=     # frame descriptions (video mode only)
+GEMINI_API_KEY=     # public YouTube analysis and frame descriptions
 VOYAGE_API_KEY=     # embeddings
 DATABASE_URL=       # Neon PostgreSQL connection
 ```
 
-An optional `GROQ_STT_MODEL` overrides the transcription model. Then start the app:
+On Streamlit Community Cloud, put these names and quoted values at the top level of the app's Secrets settings. Keep the keys out of Git. YouTube analysis defaults to `gemini-3.6-flash`. Set `GEMINI_VIDEO_MODEL` only to override it. The optional `GROQ_STT_MODEL` setting applies to non-YouTube media.
+
+Start the app with
 
 ```bash
 uv run streamlit run app.py
@@ -197,7 +203,7 @@ Streamlit prints the local URL to open (by default `http://localhost:8501`).
 
 ### Using the app
 
-- **Video mode:** paste a video URL or a local file path and select **Analyse video**. Results open in four tabs: *Briefing*, *Conversation*, *Transcript* (searchable, 20 segments per page) and *On screen* (the frame descriptions). Clicking a `[MM:SS]` timestamp seeks the player. If the video file is no longer on disk, playback is disabled but timestamps still show.
+- **Video mode:** paste a video URL or a local file path and select **Analyse video**. Results open in four tabs: *Briefing*, *Conversation*, *Transcript* (searchable, 20 segments per page) and *On screen* (the frame descriptions). Clicking a `[MM:SS]` timestamp seeks the player. YouTube playback uses the embedded player. Other videos require the file to remain on disk.
 - **Document mode:** upload a file, select **Analyse document**, and ask away. Answers cite `[Document: name, Page/Slide: N]`.
 - **Command line:** the video pipeline also runs without the UI. It prints the briefing and then starts a question loop (type `exit`, `quit` or `q` to stop).
 
@@ -210,13 +216,12 @@ Streamlit prints the local URL to open (by default `http://localhost:8501`).
 <details>
 <summary><b>Video pipeline</b>, step by step</summary>
 
-1. **Ingest** ([`utils/audio_processor.py`](utils/audio_processor.py)): a URL is downloaded with yt-dlp, or a local file path is used. Audio is converted to 16 kHz mono WAV and split into 8-minute chunks.
-2. **Transcribe** ([`core/transcriber.py`](core/transcriber.py)): each chunk goes to Groq Whisper in English. Segment timestamps are offset by the chunk's start time.
-3. **Brief** ([`core/summarizer.py`](core/summarizer.py), [`core/extractor.py`](core/extractor.py)): Groq generates a title, summary, action items, key decisions and open questions from the transcript.
-4. **Sample frames** ([`utils/video_processor.py`](utils/video_processor.py)): FFmpeg takes a frame every 30 seconds, with the interval widened for long videos to stay within 20 frames.
-5. **Describe frames** ([`core/vision_analyzer.py`](core/vision_analyzer.py)): Gemini writes a 120 to 180 word description of each frame. A frame that fails is skipped with a warning.
-6. **Index** ([`core/neon_vector_store.py`](core/neon_vector_store.py)): transcript segments are grouped into chunks of about 500 characters, with the last segment repeated at the start of the next. Each frame description becomes its own chunk. All chunks are embedded and stored in `video_chunks`, tagged `transcript` or `visual`.
-7. **Ask** ([`core/rag.py`](core/rag.py)): hybrid retrieval, reranking, then a Groq answer with `[MM:SS]` citations.
+1. [The shared pipeline](core/video_pipeline.py) routes public YouTube links to [Gemini video understanding](https://aistudio.google.com/docs/video-understanding#youtube). [The adapter](core/youtube_analyzer.py) sends the canonical URL and asks for speech segments and visual descriptions in one request. Times are in seconds. The server downloads no YouTube media.
+2. For other sources, [the media processor](utils/audio_processor.py) uses a local file, downloads direct media or uses yt-dlp for other platforms. It converts audio to 16 kHz mono WAV and creates eight-minute chunks. [Groq Whisper](core/transcriber.py) transcribes the chunks in English.
+3. Groq generates the title, summary, action items, key decisions and open questions. Silent YouTube videos use visual descriptions for the briefing.
+4. For non-YouTube media, [FFmpeg](utils/video_processor.py) samples up to 20 frames at intervals of at least 30 seconds. [Gemini](core/vision_analyzer.py) describes each frame.
+5. **Index** ([`core/neon_vector_store.py`](core/neon_vector_store.py)): transcript segments are grouped into chunks of about 500 characters, with the last segment repeated at the start of the next. Each visual description becomes its own chunk. All chunks are embedded and stored in `video_chunks`, tagged `transcript` or `visual`.
+6. **Ask** ([`core/rag.py`](core/rag.py)): hybrid retrieval, reranking, then a Groq answer with `[MM:SS]` citations.
 
 </details>
 
@@ -250,7 +255,7 @@ Both answer prompts tell the model to use only the retrieved context. The video 
 <details>
 <summary><b>Design notes</b></summary>
 
-- **Source IDs.** A video is identified by the URL or path you entered. A document is identified by the SHA-256 of its file contents.
+- **Source IDs.** YouTube videos use their canonical watch URL. Other videos use the supplied URL or path. A document is identified by the SHA-256 of its file contents.
 - **Re-indexing.** Re-analysing a document replaces its rows. Re-analysing a video replaces its transcript chunks but adds its visual chunks again.
 - **Parent-child chunks.** Small child chunks are what gets searched, which keeps matches precise. The larger parent chunk is what the LLM reads, which keeps the surrounding context.
 - **One table for spoken and on-screen content.** Transcript and frame-description chunks share `video_chunks`, told apart by `source_type`, so a single query can retrieve either.
@@ -263,16 +268,17 @@ Both answer prompts tell the model to use only the retrieved context. The video 
 | Component | Setting |
 | --- | --- |
 | Language and UI | Python 3.13, Streamlit, LangChain (for the Groq calls and prompts) |
-| Media | yt-dlp, FFmpeg, pydub |
-| Transcription | Groq `whisper-large-v3-turbo`, English, segment timestamps, `temperature=0`. Each audio chunk must be under 24,000,000 bytes |
+| Public YouTube videos | Gemini `gemini-3.6-flash` for speech and visuals, Streamlit YouTube embed for playback |
+| Other media | requests, yt-dlp, FFmpeg, pydub |
+| Other media transcription | Groq `whisper-large-v3-turbo`, English, segment timestamps, `temperature=0`. Each audio chunk must be under 24,000,000 bytes |
 | Text generation | Groq `openai/gpt-oss-120b`, `temperature=0.3` for answers, summary and title, `0.2` for the extraction steps |
-| Vision | Gemini `gemini-3.5-flash-lite`, `temperature=0.2`, `max_output_tokens=400` |
+| Sampled frames | Gemini `gemini-3.5-flash-lite`, `temperature=0.2`, `max_output_tokens=400` |
 | Embeddings | Voyage AI `voyage-4`, batches of 16 |
 | Vector store | Neon PostgreSQL with pgvector, plus PostgreSQL full-text search |
 | Document parsing | PyMuPDF, python-docx, python-pptx |
 | Packaging | uv |
 
-The frame sampling values (every 30 s, at most 20 frames) are the code's defaults, and the app doesn't expose them.
+For non-YouTube videos, the frame sampling values (every 30 s, at most 20 frames) are the code's defaults, and the app doesn't expose them.
 
 </details>
 
@@ -301,6 +307,8 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 ├── app.py                    # Streamlit app (video and document modes)
 ├── main.py                   # command-line video pipeline
 ├── core/
+│   ├── video_pipeline.py     # shared Streamlit and CLI video workflow
+│   ├── youtube_analyzer.py   # Gemini URL analysis and timestamp validation
 │   ├── transcriber.py        # Groq Whisper transcription
 │   ├── summarizer.py         # title and summary
 │   ├── extractor.py          # action items, decisions, open questions
@@ -310,6 +318,7 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 │   └── rag.py                # prompts, answer chains, query rewriting
 ├── utils/
 │   ├── audio_processor.py    # download, WAV conversion, audio chunking
+│   ├── youtube.py            # YouTube URL normalization
 │   ├── video_processor.py    # frame extraction
 │   ├── document_processor.py # PDF, DOCX, PPTX, TXT, MD extraction
 │   └── document_chunker.py   # parent-child chunking
@@ -327,6 +336,7 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 | Message or behaviour | Meaning |
 | --- | --- |
 | `GROQ_API_KEY is missing from .env`, `GEMINI_API_KEY is missing.`, `VOYAGE_API_KEY missing from .env`, `DATABASE_URL missing from .env` | The variable is not set. Check the `.env` file in the project root. |
+| `Gemini YouTube analysis failed` | Check that the video is public, the configured model is accessible and quota remains. |
 | `Video download failed: ...` | yt-dlp could not fetch the URL. Try a public video or a local file. |
 | `Unsupported document format: ...` | Only `.pdf`, `.docx`, `.pptx`, `.txt` and `.md` are accepted. |
 | `No extractable text found in document.` | The file has no text layer. Scanned PDFs are not OCR-processed. |
@@ -339,11 +349,11 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 
 - **Hosted services only.** Processing needs Groq, Gemini, Voyage AI and Neon. There is no offline mode.
 - **Manual database setup.** The tables must be created yourself.
-- **English only.** Transcription is fixed to English.
+- **Language.** Gemini is prompted to preserve the spoken language. Whisper and keyword search are configured for English.
 - **Slow indexing.** The embedding client waits 21 seconds between batches of 16 chunks, so large inputs take a while to index.
-- **Visual coverage.** Frames are sampled at fixed intervals, up to 20 per video, so short on-screen events can be missed. Descriptions come from a vision model and can be wrong.
+- **Visual coverage.** For other media, frames are sampled at fixed intervals, up to 20 per video, so short on-screen events can be missed. Descriptions come from a vision model and can be wrong.
 - **Scanned documents.** There is no OCR.
 - **Page citations.** DOCX, TXT and Markdown files count as a single page. PDF pages and PPTX slides keep their own numbers.
-- **URL sources.** URLs must be downloadable by yt-dlp. The code passes no cookies or credentials, so videos that require a login will fail.
+- **YouTube.** Gemini requires public videos. Private and unlisted videos are unsupported. Playback also depends on the owner allowing embeds. Model-generated speech, timestamps and visual descriptions can contain errors. Long videos can exceed model input or output limits.
 - **Duplicate visual chunks.** Re-analysing the same video adds its visual-description chunks again, so they can accumulate.
 - **No tests or evaluation.** The repository has no automated tests and nothing that measures retrieval or answer quality, so none is claimed.

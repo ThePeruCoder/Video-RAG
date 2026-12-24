@@ -1,16 +1,19 @@
 import os
-import deno
+import tempfile
+from urllib.parse import urlparse
+
 import requests
 import yt_dlp
 from pydub import AudioSegment
-from urllib.parse import urlparse
 from yt_dlp.utils import DownloadError
+
+from utils.youtube import youtube_url
 
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 
-def download_yt_audio(url: str) -> str:
+def _download_platform_audio(url: str) -> str:
 
     parsed = urlparse(url)
 
@@ -33,7 +36,6 @@ def download_yt_audio(url: str) -> str:
         ],
         "quiet": True,
         "no_warnings": True,
-        "js_runtimes": {"deno": {"path": str(deno.find_deno_bin())}},
     }
 
     try:
@@ -68,7 +70,7 @@ def download_yt_audio(url: str) -> str:
 
 
 
-def download_yt_video(url: str) -> str:
+def _download_platform_video(url: str) -> str:
 
     parsed = urlparse(url)
 
@@ -86,8 +88,6 @@ def download_yt_video(url: str) -> str:
         "merge_output_format": "mp4",
         "quiet": False,
         "no_warnings": False,
-        "verbose" : True,
-        "js_runtimes": {"deno": {"path": str(deno.find_deno_bin())}},
     }
 
     try:
@@ -113,11 +113,6 @@ def download_yt_video(url: str) -> str:
 
 
 def download_direct_media(url: str) -> str:
-    response = requests.get(url, stream=True, timeout=30)
-    response.raise_for_status()
-
-    content_type = response.headers.get("Content-Type", "").lower()
-
     extensions = {
         "video/mp4": ".mp4",
         "video/webm": ".webm",
@@ -127,25 +122,22 @@ def download_direct_media(url: str) -> str:
         "audio/mp4": ".m4a",
     }
 
-    extension = next(
-        (ext for mime, ext in extensions.items() if mime in content_type),
-        None
-    )
+    with requests.get(url, stream=True, timeout=30) as response:
+        response.raise_for_status()
+        content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        extension = extensions.get(content_type)
+        if content_type in {"", "application/octet-stream"}:
+            extension = os.path.splitext(urlparse(url).path)[1].lower()
+        if extension not in extensions.values():
+            raise ValueError(f"Unsupported media type: {content_type}")
 
-    if not extension:
-        raise ValueError(f"Unsupported media type: {content_type}")
+        # Simultaneous Streamlit sessions must not overwrite each other's media.
+        with tempfile.NamedTemporaryFile(dir=DOWNLOAD_DIR, suffix=extension, delete=False) as file:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if chunk:
+                    file.write(chunk)
+            return file.name
 
-    output_path = os.path.join(
-        DOWNLOAD_DIR,
-        f"direct_media{extension}"
-    )
-
-    with open(output_path, "wb") as file:
-        for chunk in response.iter_content(chunk_size=1024 * 1024):
-            if chunk:
-                file.write(chunk)
-
-    return output_path
 
 def convert_to_wav(input_path: str) -> str:
 
@@ -193,6 +185,15 @@ def chunk_audio(wav_path: str, chunk_minutes: int = 8) -> list[dict]:
 
 
 
+def _download_media(source: str, *, audio_only: bool) -> str:
+    if youtube_url(source):
+        raise ValueError("Use the Gemini video pipeline for YouTube URLs.")
+    if urlparse(source).path.lower().endswith((".mp4", ".webm", ".mov", ".mp3", ".wav", ".m4a")):
+        return download_direct_media(source)
+    # Retain support for other hosted video platforms.
+    return _download_platform_audio(source) if audio_only else _download_platform_video(source)
+
+
 def process_input(source: str) -> list[dict]:
 
     source = source.strip()
@@ -202,7 +203,7 @@ def process_input(source: str) -> list[dict]:
 
     if source.startswith(("http://", "https://")):
         print("Detected video URL. Downloading audio...")
-        source_audio_path = download_yt_audio(source)
+        source_audio_path = _download_media(source, audio_only=True)
 
     else:
         if not os.path.isfile(source):
@@ -238,7 +239,7 @@ def process_video_input(source: str) -> dict:
 
     if source.startswith(("http://", "https://")):
         print("Downloading video...")
-        video_path = download_yt_video(source)
+        video_path = _download_media(source, audio_only=False)
 
     else:
         if not os.path.isfile(source):

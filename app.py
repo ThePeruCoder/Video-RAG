@@ -8,28 +8,11 @@ import tempfile
 import streamlit as st
 from dotenv import load_dotenv
 
-from utils.audio_processor import process_video_input
-from utils.video_processor import extract_frames
+from core.neon_vector_store import index_document
+from core.rag import create_document_rag_chain, ask_question
+from core.video_pipeline import run_pipeline
 from utils.document_processor import process_document
 from utils.document_chunker import chunk_document
-
-from core.transcriber import transcribe_all
-from core.summarizer import summarize, generate_title
-from core.extractor import (
-    extract_action_items,
-    extract_key_decisions,
-    extract_questions
-)
-from core.vision_analyzer import describe_frames
-from core.neon_vector_store import (
-    index_visual_descriptions,
-    index_document
-)
-from core.rag import (
-    build_rag_chain,
-    create_document_rag_chain,
-    ask_question
-)
 
 
 load_dotenv()
@@ -355,6 +338,16 @@ VIDEO_STEPS = [
     ("rag", "Indexing for questions"),
 ]
 
+YOUTUBE_STEPS = [
+    ("youtube", "Analysing speech and visuals with Gemini"),
+    *[(key, label) for key, label in VIDEO_STEPS if key in {"title", "summary", "extract", "rag"}],
+]
+
+
+def video_steps(states):
+    return YOUTUBE_STEPS if "youtube" in states else VIDEO_STEPS
+
+
 DOC_STEPS = [
     ("extract", "Extracting document content"),
     ("chunk", "Splitting into chunks"),
@@ -539,6 +532,7 @@ def describe_visual(item) -> str:
 
 
 def show_player(path: str, start: int):
+    # Streamlit converts canonical YouTube watch URLs to embedded players.
     try:
         st.video(path, start_time=int(start), autoplay=start > 0)
     except TypeError:
@@ -602,7 +596,7 @@ with st.sidebar:
     if mode == "Video" and st.session_state.pipeline_done:
         st.markdown('<div class="side-label">Last analysis</div>', unsafe_allow_html=True)
         st.markdown(
-            stepper_html(VIDEO_STEPS, st.session_state.pipeline_steps),
+            stepper_html(video_steps(st.session_state.pipeline_steps), st.session_state.pipeline_steps),
             unsafe_allow_html=True
         )
 
@@ -652,7 +646,7 @@ if run_btn:
             def render_live(failed=None):
                 stepper_placeholder.markdown(
                     stepper_html(
-                        VIDEO_STEPS,
+                        video_steps(st.session_state.pipeline_steps),
                         st.session_state.pipeline_steps,
                         failed
                     ),
@@ -670,94 +664,9 @@ if run_btn:
                         "minutes — this page updates as each stage finishes."
                     )
 
-                render_live()
-
-                # 1. Video download and audio extraction
-                update_step("audio", "active")
-
-                video_data = process_video_input(source)
-
-                chunks = video_data["chunks"]
-                video_path = video_data["video_path"]
-
-                update_step("audio", "done")
-
-                # 2. Transcription
-                update_step("transcript", "active")
-
-                transcription = transcribe_all(chunks)
-                transcript = transcription["text"]
-
-                update_step("transcript", "done")
-
-                # 3. Text analysis
-                update_step("title", "active")
-
-                title = generate_title(transcript)
-
-                update_step("title", "done")
-
-                update_step("summary", "active")
-
-                summary = summarize(transcript)
-
-                update_step("summary", "done")
-
-                update_step("extract", "active")
-
-                action_items = extract_action_items(transcript)
-                decisions = extract_key_decisions(transcript)
-                questions = extract_questions(transcript)
-
-                update_step("extract", "done")
-
-                # 4. Visual analysis
-                update_step("visual", "active")
-
-                frames = extract_frames(video_path)
-
-                print(f"Extracted {len(frames)} frames.")
-
-                visual_descriptions = describe_frames(frames)
-
-                print(
-                    f"Generated {len(visual_descriptions)} "
-                    f"visual descriptions."
-                )
-
-                update_step("visual", "done")
-
-                # 5. Transcript indexing and RAG initialization
-                update_step("rag", "active")
-
-                rag_chain = build_rag_chain(
-                    transcript,
-                    transcription["segments"],
-                    video_id=source
-                )
-
-                # 6. Visual indexing
-                visual_count = index_visual_descriptions(
-                    source,
-                    visual_descriptions
-                )
-
-                update_step("rag", "done")
-
-                # Save results
-                st.session_state.result = {
-                    "title": title,
-                    "transcript": transcript,
-                    "summary": summary,
-                    "action_items": action_items,
-                    "key_decisions": decisions,
-                    "open_questions": questions,
-                    "rag_chain": rag_chain,
-                    "transcript_segments": transcription["segments"],
-                    "visual_descriptions": visual_descriptions,
-                    "video_path": video_path,
-                }
-
+                result = run_pipeline(source, update_step)
+                st.session_state.result = result
+                visual_count = result["visual_count"]
                 st.session_state.pipeline_done = True
 
                 progress_placeholder.success(
@@ -771,15 +680,7 @@ if run_btn:
 
             except Exception as e:
                 failed_key = None
-                for key in [
-                    "audio",
-                    "transcript",
-                    "title",
-                    "summary",
-                    "extract",
-                    "visual",
-                    "rag"
-                ]:
+                for key in st.session_state.pipeline_steps:
                     if st.session_state.pipeline_steps.get(key) == "active":
                         failed_key = key
                         st.session_state.pipeline_steps[key] = "pending"
