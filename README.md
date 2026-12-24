@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="assets/banner.png" alt="VideoRAG: watch less, understand more. Every answer cites its source." width="100%">
-</p>
+<h1 align="center"><img src="assets/banner.png" alt="Video &amp; Document Search — Find the moment. Trace the source." width="100%"></h1>
 
 <p align="center">
   <a href="https://video-rag-crzcnv6dmrreetxda3vrcz.streamlit.app/"><img alt="Live demo" src="https://img.shields.io/badge/demo-live-brightgreen"></a>
@@ -10,10 +8,12 @@
 
 <p align="center">
   <a href="https://video-rag-crzcnv6dmrreetxda3vrcz.streamlit.app/"><b>Live demo</b></a> ·
+  <a href="#using-the-app">Using the app</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#streamlit-community-cloud">Streamlit Cloud</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#limitations">Limitations</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
@@ -28,14 +28,14 @@ Ask questions about a video or document and follow each answer back to a **times
     <td width="50%" align="center">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/video-dark.png">
-        <img src="assets/video-light.png" alt="The Video workspace: add a source, analyse, ask and jump">
+        <img src="assets/video-light.png" alt="Video workspace with a URL or file path field and Analyse video button">
       </picture>
       <br><sub><b>Video workspace</b></sub>
     </td>
     <td width="50%" align="center">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/document-dark.png">
-        <img src="assets/document-light.png" alt="The Document workspace: upload, analyse, ask and verify">
+        <img src="assets/document-light.png" alt="Document workspace with a 20 MB uploader and Analyse document button">
       </picture>
       <br><sub><b>Document workspace</b></sub>
     </td>
@@ -43,17 +43,15 @@ Ask questions about a video or document and follow each answer back to a **times
 </table>
 
 <p align="center">
-  <sub>Landing screens, in the app's light and dark themes (toggle in the sidebar). Screens after an analysis, such as the briefing and chat, aren't pictured.</sub>
+  <sub>The screenshots follow your device’s colour preference. In the app, use the icon in the upper-right corner to choose System (default), Light or Dark.</sub>
 </p>
 
 ## What you can do
 
--  **Ask a video.** Questions draw on the transcript and on visual descriptions, so you can ask about what is said and what is shown. Click a timestamp in an answer and the player jumps there.
--  **Get a briefing.** Each video gets a title, summary, action items, key decisions and open questions, which you can download as Markdown.
--  **Ask a document.** Upload a PDF, DOCX, PPTX, TXT or Markdown file. Answers cite the document and the page or slide.
--  **Hybrid retrieval.** Vector search and keyword search are merged with Reciprocal Rank Fusion, then reranked with FlashRank.
--  **Parent-child chunks for documents.** Small chunks are searched for precision, and the larger chunk around the match is what the model reads.
--  **No guessing.** If the retrieved text doesn't support an answer, the model is instructed to say it couldn't find the information.
+- **Explore a video.** Search spoken content, review visual notes, and jump to the moments cited in answers.
+- **Download a briefing.** Save the title and summary as Markdown. The app includes action items, key decisions and open questions when it finds them.
+- **Ask about a document.** Upload one PDF, DOCX, PPTX, TXT or Markdown file up to **20 MB**. Use page or slide references to check answers against the original.
+- **Switch workspaces.** Video and Document keep separate results and conversations in the current Streamlit session. Use **Change source** to analyse another item.
 
 ### Supported video sources
 
@@ -231,26 +229,39 @@ These overrides work in either `.env` or Streamlit Secrets.
 
 ### Using the app
 
-1. In **Video** mode, paste a public YouTube link, a direct MP4 URL or a path on the machine running Streamlit. The app recognises YouTube watch, `youtu.be`, Shorts, embed and `/live/` links. For livestreams, use a public recording once the stream ends. Gemini may be unable to analyse a stream in progress. The app ignores start times in shared links and requests analysis of the full video.
-2. Select **Analyse video**. Read the *Briefing*, ask a question in *Conversation*, search the *Transcript* or browse visual descriptions in *On screen*.
-3. Click a timestamp in the transcript, visual notes or an answer. If the browser pauses the embedded player at the selected time, press **Play**.
+#### Video
+
+1. Select **Video**, enter a public YouTube link, a direct MP4 URL or a file path on the Streamlit host, then select **Analyse video**. The progress bar shows the current stage and how many stages have finished.
+2. The results view puts the player beside four tabs. Use **Download briefing (.md)** under the player to save the briefing.
+3. Select a timestamp to seek. The highlighted row and **Selected timestamp** show the last position you chose. Press **Play** if your browser pauses the video.
+
+| Tab | What to try |
+| --- | --- |
+| **Briefing** | Read the summary and any action items, decisions or open questions. |
+| **Conversation** | Choose a suggested question or enter your own. Use the timestamp buttons below an answer to check the source. |
+| **Transcript** | Search for a phrase, browse matching segments in groups of 20 or expand **Plain transcript**. |
+| **On screen** | Browse the visual timeline and select a time to see what the model described. |
 
 For example, try [IBM Technology’s video on vector databases](https://www.youtube.com/watch?v=rXFV1ivDe6c) and ask “When does the speaker explain semantic search?”
 
-### Other ways to use the app
-- **Document mode:** upload a file, select **Analyse document**, and ask away. Answers cite `[Document: name, Page/Slide: N]`.
-- **Command line:** the video pipeline also runs without the UI. It prints the briefing and then starts a question loop (type `exit`, `quit` or `q` to stop).
+#### Document
 
-  ```bash
-  uv run python main.py
-  ```
+Select **Document**, choose **Upload**, then select **Analyse document**. The results show the extracted page or slide count and the number of indexed chunks alongside **Conversation**. Check the citation under an answer against the original file.
+
+#### Command line
+
+Run the video pipeline without Streamlit. It prints the briefing and starts a question loop. Type `exit`, `quit` or `q` to stop.
+
+```bash
+uv run python main.py
+```
 
 ## Under the hood
 
 <details>
 <summary><b>Video pipeline</b>, step by step</summary>
 
-1. [The shared pipeline](core/video_pipeline.py) routes public YouTube links to [Gemini video understanding](https://aistudio.google.com/docs/video-understanding#youtube). [The adapter](core/youtube_analyzer.py) sends the canonical URL and asks for speech segments and visual descriptions in one request. Times are in seconds. The server downloads no YouTube media.
+1. [The shared pipeline](core/video_pipeline.py) routes public YouTube links to [Gemini video understanding](https://aistudio.google.com/docs/video-understanding#youtube). [The adapter](core/youtube_analyzer.py) sends the canonical URL and asks for speech segments and visual descriptions in one request. Times are in seconds. The server downloads no YouTube media. The app recognises watch, `youtu.be`, Shorts, embed and `/live/` links.
 2. For other sources, [the media processor](utils/audio_processor.py) uses a local file, downloads direct media or uses yt-dlp for other platforms. It converts audio to 16 kHz mono WAV and creates eight-minute chunks. [Groq Whisper](core/transcriber.py) transcribes the chunks in English.
 3. Groq generates the title, summary, action items, key decisions and open questions. Silent YouTube videos use visual descriptions for the briefing.
 4. For non-YouTube media, [FFmpeg](utils/video_processor.py) samples up to 20 frames at intervals of at least 30 seconds. [Gemini](core/vision_analyzer.py) describes each frame.
@@ -391,13 +402,21 @@ Wait a little and select **Analyse video** again. If it keeps happening, allow m
 
 ## Limitations
 
-- **Internet access.** Both video and document workflows depend on hosted services, even for local files.
-- **Manual database setup.** The tables must be created yourself.
-- **Language.** Gemini is prompted to preserve the spoken language. Whisper and keyword search are configured for English.
-- **Slow indexing.** The embedding client waits 21 seconds between batches of 16 chunks, so large inputs take a while to index.
-- **Visual coverage.** Gemini can miss brief events or misread on-screen text. For non-YouTube videos, events between sampled frames are absent from the visual analysis.
-- **Scanned documents.** There is no OCR.
-- **Page citations.** DOCX, TXT and Markdown files count as a single page. PDF pages and PPTX slides keep their own numbers.
-- **YouTube.** Gemini requires public videos. Private and unlisted videos are unsupported. Playback also depends on the owner allowing embeds. Model-generated speech, timestamps and visual descriptions can contain errors. Long videos can exceed model input or output limits.
-- **Duplicate visual chunks.** Re-analysing the same video adds its visual-description chunks again, so they can accumulate.
-- **Evaluation.** The project has no published benchmark for retrieval or answer quality.
+### Video sources and playback
+
+- **YouTube access.** Use a public video or a completed public livestream recording. Private and unlisted videos are unsupported. Shared start times are ignored, so the full video is analysed. Long videos can exceed the model’s input or output limits.
+- **Playback.** An owner can disable embedding even when analysis succeeds. The selected timestamp stays fixed at the last jump while playback continues.
+- **Local files.** A path must exist on the machine running Streamlit. A cloud deployment cannot read a path on your laptop.
+- **Accuracy and coverage.** Speech, timestamps and visual notes can contain errors. YouTube analysis requests up to 20 visual descriptions. Other videos use at most 20 sampled frames, at least 30 seconds apart. Brief events can be missed. Gemini is prompted to preserve the spoken language. Whisper and keyword search are configured for English.
+
+### Documents and answers
+
+- **Upload size.** The document workspace accepts one file up to **20 MB**. Split larger documents before uploading. Each analysis covers a single source.
+- **Text extraction.** There is no OCR. Image-only pages and slides can be skipped, so the extracted count may be lower than the original. PDF and PPTX citations keep the original page or slide numbers. DOCX, TXT and Markdown are treated as one page.
+- **Follow-up questions.** The conversation displays earlier messages, but each search uses the current question. Repeat the subject in follow-ups. The answer model receives up to four retrieved passages, so it can miss relevant details. Check important claims against the source. The project has no published quality benchmark.
+
+### Services and storage
+
+- **Setup and availability.** Both workflows require internet access, hosted APIs and [database tables](#database-tables) you create in Neon. Quotas and temporary outages can interrupt analysis. See [troubleshooting](#troubleshooting).
+- **Indexing time.** The embedding client waits 21 seconds between batches of 16 chunks. The progress bar counts completed stages, so a long indexing stage can leave it unchanged for a while.
+- **Re-analysis.** Re-indexing a document replaces its rows. Re-analysing a video appends visual notes, which can produce duplicate matches. If a YouTube analysis returns visuals without speech, an earlier transcript for that URL can remain searchable. Clearing a conversation leaves the indexed data in Neon.
