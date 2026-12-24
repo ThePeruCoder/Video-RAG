@@ -1,4 +1,5 @@
 import os
+import deno
 import requests
 import yt_dlp
 from pydub import AudioSegment
@@ -31,7 +32,8 @@ def download_yt_audio(url: str) -> str:
             }
         ],
         "quiet": True,
-        "no_warnings": True
+        "no_warnings": True,
+        "js_runtimes": {"deno": {"path": str(deno.find_deno_bin())}},
     }
 
     try:
@@ -79,11 +81,12 @@ def download_yt_video(url: str) -> str:
     )
 
     ydl_opts = {
-        "format": "best[ext=mp4]/best",
+        "format": "bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]/best",
         "outtmpl": output_path,
         "merge_output_format": "mp4",
         "quiet": True,
-        "no_warnings": True
+        "no_warnings": True,
+        "js_runtimes": {"deno": {"path": str(deno.find_deno_bin())}},
     }
 
     try:

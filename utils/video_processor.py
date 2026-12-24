@@ -61,7 +61,7 @@ def extract_frames(
     command = [
         "ffmpeg",
         "-i", video_path,
-        "-vf", f"fps=1/{effective_interval}",
+        "-vf", f"fps=1/{effective_interval}:start_time=0:round=up",
         "-q:v", "2",
         "-y",
         output_pattern

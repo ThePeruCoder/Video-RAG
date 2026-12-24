@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "audioop-lts>=0.2.2",
+    "deno>=2.3.0",
     "ffmpeg-python>=0.2.0",
     "flashrank>=0.2.10",
     "fpdf2>=2.9.0",
