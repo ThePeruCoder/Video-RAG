@@ -20,16 +20,13 @@ load_dotenv()
 
 # ─── Page Config ────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="Research Desk — Video & Document Intelligence",
+    page_title="Video & Document Search",
     page_icon="📖",
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 
 
 # ─── Session State Init ──────────────────────────────────────────────────────────
-# Existing keys are preserved exactly. "ui_dark_mode" and "video_seek" are
-# purely presentational additions.
 for key, default in {
     "result": None,
     "document_result": None,
@@ -38,8 +35,7 @@ for key, default in {
     "processing": False,
     "pipeline_done": False,
     "pipeline_steps": {},
-    "ui_dark_mode": False,
-    "video_seek": 0,
+    "video_seek": None,
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
@@ -47,36 +43,60 @@ for key, default in {
 
 # ─── Theme & Styling ────────────────────────────────────────────────────────────
 LIGHT = {
-    "bg": "#F4EDE0", "surface": "#FBF7EE", "surface2": "#EFE6D3",
-    "border": "#DCCFB6", "ink": "#221C15", "muted": "#6E6355",
-    "accent": "#B4532A", "accent_ink": "#8F3E1C",
-    "accent_soft": "rgba(180,83,42,0.12)", "on_accent": "#FFF8EE",
-    "ok": "#4F6B3A", "err": "#A63A2B", "glow": "rgba(180,83,42,0.07)",
-    "shadow": "0 1px 0 rgba(34,28,21,0.04), 0 10px 28px -14px rgba(34,28,21,0.22)",
+    "bg": "#F6F9F9", "surface": "#FFFFFF", "surface2": "#F2F6F6",
+    "border": "#D7E3E2", "ink": "#102F34", "muted": "#50696E",
+    "accent": "#007568", "accent_ink": "#00665C",
+    "accent_soft": "rgba(0,145,123,0.12)", "on_accent": "#FFFFFF",
+    "ok": "#4F6B3A", "err": "#A63A2B", "glow": "rgba(0,145,123,0.07)",
+    "shadow": "0 1px 0 rgba(10,67,64,0.04), 0 10px 28px -14px rgba(10,67,64,0.22)",
     "scheme": "light",
 }
 DARK = {
-    "bg": "#14100C", "surface": "#1C1711", "surface2": "#262019",
-    "border": "#3A3025", "ink": "#EEE5D3", "muted": "#A39784",
-    "accent": "#E08A57", "accent_ink": "#F0A878",
-    "accent_soft": "rgba(224,138,87,0.16)", "on_accent": "#1A120A",
-    "ok": "#9DB87F", "err": "#E58A78", "glow": "rgba(224,138,87,0.07)",
+    "bg": "#0C181C", "surface": "#13262B", "surface2": "#1B3338",
+    "border": "#305056", "ink": "#EAF6F5", "muted": "#A3BFBE",
+    "accent": "#52D6BB", "accent_ink": "#88EBD8",
+    "accent_soft": "rgba(62,210,183,0.16)", "on_accent": "#092621",
+    "ok": "#9DB87F", "err": "#E58A78", "glow": "rgba(62,210,183,0.07)",
     "shadow": "0 1px 0 rgba(0,0,0,0.3), 0 10px 28px -14px rgba(0,0,0,0.6)",
     "scheme": "dark",
 }
 
-_palette = DARK if st.session_state.ui_dark_mode else LIGHT
-_root_vars = (
-    ":root{"
-    f"--bg:{_palette['bg']};--surface:{_palette['surface']};"
-    f"--surface-2:{_palette['surface2']};--border:{_palette['border']};"
-    f"--ink:{_palette['ink']};--muted:{_palette['muted']};"
-    f"--accent:{_palette['accent']};--accent-ink:{_palette['accent_ink']};"
-    f"--accent-soft:{_palette['accent_soft']};--on-accent:{_palette['on_accent']};"
-    f"--ok:{_palette['ok']};--err:{_palette['err']};--glow:{_palette['glow']};"
-    f"--shadow:{_palette['shadow']};color-scheme:{_palette['scheme']};"
-    "}"
-)
+def palette_css(palette):
+    return (
+        ":root{"
+        f"--bg:{palette['bg']};--surface:{palette['surface']};"
+        f"--surface-2:{palette['surface2']};--border:{palette['border']};"
+        f"--ink:{palette['ink']};--muted:{palette['muted']};"
+        f"--accent:{palette['accent']};--accent-ink:{palette['accent_ink']};"
+        f"--accent-soft:{palette['accent_soft']};--on-accent:{palette['on_accent']};"
+        f"--ok:{palette['ok']};--err:{palette['err']};--glow:{palette['glow']};"
+        f"--shadow:{palette['shadow']};color-scheme:{palette['scheme']};"
+        "}"
+    )
+
+
+theme = st.session_state.get("ui_theme", "System")
+_root_vars = palette_css(DARK if theme == "Dark" else LIGHT)
+if theme == "System":
+    _root_vars += "@media (prefers-color-scheme: dark) {" + palette_css(DARK) + "}"
+
+_theme_paths = {
+    "System": "M2 3H22V17H2ZM12 17V21M8 21H16",
+    "Light": "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2",
+    "Dark": "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z",
+}
+def icon_mask(path):
+    return (
+        "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+        "viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' "
+        "stroke-linecap='round' stroke-linejoin='round'%3E"
+        f"%3Cpath d='{path}'/%3E%3C/svg%3E\")"
+    )
+
+
+_root_vars += ":root{" + "".join(
+    f"--icon-{name}:{icon_mask(path)};" for name, path in _theme_paths.items()
+) + f"--theme-icon:var(--icon-{theme});--check:{icon_mask('M4 12L9 17L20 6')};}}"
 
 _STATIC_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Inter:wght@400;500;600&display=swap');
@@ -86,13 +106,23 @@ html, body, .stApp, [data-testid="stAppViewContainer"] {
     color: var(--ink) !important;
     font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
-.stApp {
-    background-image: radial-gradient(ellipse 70% 40% at 15% -5%, var(--glow), transparent 70%) !important;
+.stApp [data-testid="stAppViewContainer"], .stApp {
+    background-image: radial-gradient(ellipse 70% 40% at 50% 20%, var(--glow), transparent 70%) !important;
 }
 [data-testid="stHeader"] { background: transparent !important; }
 .block-container { max-width: 1280px; padding-top: 2.2rem; padding-bottom: 5rem; }
 
-/* Typography */
+/* Keep rem-based typography responsive to browser font preferences. */
+html { font-size:112.5% !important; }
+@media (max-width:660px) {
+    html { font-size:106.25% !important; }
+}
+.stApp .stButton button p,
+.stApp [data-testid="stFormSubmitButton"] p,
+.stApp [data-testid="stDownloadButton"] p { font-size:.95rem; }
+.stApp [data-testid="stCaptionContainer"] p { font-size:1rem; color:var(--muted) !important; }
+.stApp .stTextInput input, .stApp .stTextArea textarea { font-size:1rem; }
+
 h1, h2, h3, h4, h5, h6 {
     font-family: 'Fraunces', Georgia, serif !important;
     color: var(--ink) !important;
@@ -104,7 +134,7 @@ h1, h2, h3, h4, h5, h6 {
 [data-testid="stMarkdownContainer"] td,
 [data-testid="stMarkdownContainer"] th { color: var(--ink); line-height: 1.7; }
 [data-testid="stMarkdownContainer"] a { color: var(--accent-ink) !important; }
-label, [data-testid="stWidgetLabel"] p { color: var(--muted) !important; font-size: 0.82rem !important; }
+label, [data-testid="stWidgetLabel"] p { color: var(--muted) !important; font-size: 0.9rem !important; }
 [data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; }
 hr { border: none !important; border-top: 1px solid var(--border) !important; margin: 1.5rem 0 !important; }
 :focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
@@ -131,7 +161,7 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
     color: var(--ink); margin: 1.6rem 0 0.6rem;
 }
 .section-head small {
-    font-family: 'Inter', sans-serif; font-size: 0.68rem; font-weight: 600;
+    font-family: 'Inter', sans-serif; font-size: 0.74rem; font-weight: 600;
     letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
 }
 .section-head:first-child { margin-top: 0.4rem; }
@@ -148,21 +178,133 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
     border-radius: 12px !important;
 }
 
-/* Sidebar */
-[data-testid="stSidebar"] {
-    background: var(--surface) !important;
-    border-right: 1px solid var(--border) !important;
+/* Workspace navigation */
+.st-key-topbar { border-bottom: 1px solid var(--border); padding-bottom: 1rem; }
+.wordmark { display:flex; gap:9px; align-items:center; font: 600 1.2rem Inter, sans-serif; letter-spacing:-.05em; }
+.wordmark b { color:var(--accent); font-weight:600; }
+.mark { background:var(--accent); color:var(--on-accent); padding:6px; border-radius:10px; }
+.st-key-start { max-width: 820px; margin: 0 auto; }
+.intro { text-align:center; margin:clamp(1rem,5vh,4rem) auto 1rem; }
+.signal { display:flex; align-items:center; justify-content:center; gap:clamp(2px,.42vw,6px); height:72px; color:var(--accent); }
+.signal i { width:3px; border-radius:4px; background:currentColor; }
+.signal svg {
+    flex:none; margin:0 10px; padding:16px; width:62px; height:62px; box-sizing:border-box;
+    background:var(--accent); color:var(--on-accent); border-radius:19px;
+    box-shadow:0 0 0 7px var(--accent-soft),var(--shadow);
 }
-[data-testid="stSidebar"] .block-container, [data-testid="stSidebarUserContent"] { padding-top: 1.4rem; }
-.wordmark {
-    font-family: 'Fraunces', Georgia, serif; font-size: 1.7rem; font-weight: 500;
-    letter-spacing: -0.02em; line-height: 1; color: var(--ink);
+.stApp .intro h1 {
+    font-size:clamp(2.1rem,5.4vw,3.45rem); line-height:1.12; letter-spacing:-.045em;
+    padding:1.35rem 0 .75rem; text-wrap:balance;
 }
-.wordmark em { color: var(--accent); font-style: italic; margin-left: 0.25rem; }
-.wordmark-sub { margin-top: 0.45rem; font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-.side-label {
-    font-size: 0.68rem; font-weight: 600; letter-spacing: 0.16em;
-    text-transform: uppercase; color: var(--muted); margin: 1.1rem 0 0.35rem;
+.intro em { color:var(--accent); }
+.intro div:last-child { color:var(--muted); line-height:1.6; text-wrap:balance; }
+.st-key-source_panel {
+    padding:clamp(1rem,2.6vw,1.7rem); background:var(--surface);
+    border:1px solid var(--border); border-radius:20px; box-shadow:0 14px 42px -20px var(--glow), var(--shadow);
+}
+.st-key-source_panel [role="radiogroup"] {
+    display:flex; width:100%; background:var(--surface-2); padding:5px; gap:4px;
+    border-radius:13px; flex-wrap:nowrap;
+}
+.st-key-source_panel [role="radiogroup"] > * { flex:1; min-width:0; }
+.st-key-source_panel [role="radiogroup"] label {
+    margin:0; padding:8px 4px; border-radius:9px; cursor:pointer;
+    width:100%; justify-content:center; transition:background .15s;
+}
+.st-key-source_panel [role="radiogroup"] label:hover { background:var(--accent-soft); }
+.st-key-source_panel [role="radiogroup"] p { text-align:center; white-space:nowrap; font-size:.94rem; color:var(--muted); }
+.st-key-source_panel [data-testid="stRadioOption"],
+.st-key-source_panel [data-testid="stRadioOption"] > :has(p) {
+    display:flex; justify-content:center; width:100%;
+}
+/* Hide only the decorative dot, keeping the native radio keyboard behaviour. */
+.st-key-source_panel [data-testid="stRadioOption"] > :has(p) > :first-child:not(:has(p)) {
+    display:none;
+}
+.st-key-source_panel [role="radiogroup"] label:has(:checked) {
+    background:var(--surface); box-shadow:0 1px 5px #153d3926;
+}
+.st-key-source_panel [role="radiogroup"] label:has(:checked) p { color:var(--accent-ink); font-weight:600; }
+.st-key-source_panel label:has(input:focus-visible) { outline:2px solid var(--accent); }
+/* The native select remains interactive and its menu retains full labels. */
+/* Keep the menu wide enough for labels while limiting the trigger to 40px. */
+.st-key-ui_theme { position:relative; }
+.st-key-ui_theme [data-testid="stSelectbox"] {
+    opacity:0; clip-path:inset(0 0 0 calc(100% - 40px));
+}
+.st-key-ui_theme::before, .st-key-ui_theme::after {
+    content:""; position:absolute; inset:0 0 0 auto; width:40px; pointer-events:none;
+}
+.st-key-ui_theme::before {
+    border-radius:10px; background:var(--surface); box-shadow:inset 0 0 0 1px var(--border);
+}
+.st-key-ui_theme::after {
+    background:var(--ink); mask:var(--theme-icon) center / 19px 19px no-repeat;
+}
+.st-key-ui_theme:hover::after { background:var(--accent); }
+.st-key-ui_theme:focus-within::before { outline:2px solid var(--accent); outline-offset:2px; }
+/* Streamlit renders the options in a portal outside the header. */
+[data-testid="stSelectboxVirtualDropdown"]:has([aria-label="Theme"]) {
+    background:var(--surface) !important; border:1px solid var(--border) !important;
+    border-radius:14px !important; padding:0 !important; overflow:hidden;
+    box-shadow:var(--shadow);
+}
+[role="listbox"][aria-label="Theme"] {
+    background:transparent !important; padding:2px 0 !important;
+}
+[aria-label="Theme"] [role="option"] {
+    display:flex !important; align-items:center; gap:8px; height:36px; min-height:36px;
+    padding:0 12px !important; margin:0 !important; border-radius:0 !important;
+    color:var(--ink) !important; background:transparent !important; font:15px Inter,sans-serif;
+}
+[aria-label="Theme"] [role="option"] * {
+    color:inherit !important; font:inherit !important; padding:0 !important; background:transparent !important;
+}
+[aria-label="Theme"] [role="option"]:is(:hover,[data-focused]) { background:var(--accent-soft) !important; }
+[aria-label="Theme"] [role="option"][aria-selected="true"] { color:var(--accent) !important; }
+[aria-label="Theme"] [role="option"]:nth-child(1) { --row-icon:var(--icon-System); }
+[aria-label="Theme"] [role="option"]:nth-child(2) { --row-icon:var(--icon-Light); }
+[aria-label="Theme"] [role="option"]:nth-child(3) { --row-icon:var(--icon-Dark); }
+[aria-label="Theme"] [role="option"]::before,
+[aria-label="Theme"] [role="option"][aria-selected="true"]::after {
+    content:""; flex:0 0 16px; height:16px; background:currentColor;
+    mask:var(--row-icon) center / contain no-repeat;
+}
+[aria-label="Theme"] [role="option"][aria-selected="true"]::after {
+    margin-left:auto; mask-image:var(--check);
+}
+.st-key-source_panel button[kind="primary"] {
+    min-height:52px; border-radius:12px !important; box-shadow:0 4px 10px var(--accent-soft);
+}
+.st-key-source_panel .stTextInput [data-baseweb="input"],
+.st-key-source_panel .stTextInput [data-testid="stTextInputRootElement"] {
+    min-height:52px; border-radius:12px !important; color:var(--muted);
+    background:var(--surface-2) !important; border:1px solid var(--border) !important;
+}
+.st-key-source_panel .stTextInput input { min-height:50px; border:0 !important; box-shadow:none !important; }
+.st-key-source_panel .stTextInput :is([data-baseweb="input"],[data-testid="stTextInputRootElement"]):focus-within {
+    border-color:var(--accent) !important; box-shadow:0 0 0 3px var(--accent-soft);
+}
+.benefits { display:grid; grid-template-columns:repeat(3,1fr); margin:1.4rem 0; }
+.benefits > div { padding:0 clamp(1rem,2vw,1.7rem); }
+.benefits > div + div { border-left:1px solid var(--border); }
+.benefits svg {
+    display:block; color:var(--accent); margin-bottom:.85rem; background:var(--accent-soft);
+    width:38px; height:38px; padding:9px; box-sizing:border-box; border-radius:12px;
+}
+.benefits strong { display:block; font-size:.96rem; margin-bottom:.35rem; }
+.benefits span { display:block; font-size:.94rem; line-height:1.55; color:var(--muted); }
+@media (max-width:660px) {
+    .benefits { grid-template-columns:1fr; gap:1.2rem; }
+    .benefits > div { padding:0 .5rem; }
+    .benefits > div + div { border:0; }
+    .benefits svg { float:left; margin:3px 14px 0 0; }
+    .benefits span { margin-left:52px; }
+    .intro em { display:block; }
+    .signal i:nth-of-type(even) { display:none; }
+    .wordmark { font-size:1rem; gap:6px; line-height:1.15; }
+    .st-key-topbar { flex-wrap:nowrap !important; }
+    .st-key-source_panel [role="radiogroup"] p { font-size:.84rem; }
 }
 
 /* Inputs */
@@ -203,18 +345,42 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 /* Timestamp chips */
 [class*="st-key-ts_"] button, [class*="st-key-seg_"] button, [class*="st-key-vis_"] button {
     padding: 0.2rem 0.5rem !important; min-height: 0 !important; font-variant-numeric: tabular-nums;
-    border-radius: 999px !important; font-size: 0.78rem !important;
+    border-radius: 999px !important; font-size: 0.95rem !important;
 }
 [class*="st-key-ts_"] button *, [class*="st-key-seg_"] button *, [class*="st-key-vis_"] button * { color: var(--accent-ink) !important; }
 [class*="st-key-ts_"] button, [class*="st-key-seg_"] button, [class*="st-key-vis_"] button { background: var(--accent-soft) !important; border-color: transparent !important; }
 
-/* Tabs */
-[data-baseweb="tab-list"] { gap: 0.4rem; border-bottom: 1px solid var(--border); }
-[data-baseweb="tab"] { background: transparent !important; }
-[data-baseweb="tab"] p { color: var(--muted) !important; font-weight: 500; font-size: 0.92rem; }
-[data-baseweb="tab"][aria-selected="true"] p { color: var(--ink) !important; font-weight: 600; }
-[data-baseweb="tab-highlight"] { background: var(--accent) !important; height: 2px !important; }
-[data-baseweb="tab-border"] { background: transparent !important; }
+/* Keep secondary video controls close to the reading size. */
+.st-key-analysis_status p, .st-key-results_source [role="radiogroup"] p,
+.stApp [data-testid="stExpander"] summary p, .stApp [role="tab"] p {
+    font-size:1rem;
+}
+.stTabs [data-testid="stChatMessage"] code { font-size:.94em; }
+.stTabs [data-testid="stChatMessage"] button p { white-space:nowrap; }
+
+/* Results */
+.stTabs [role="tablist"] { gap:1rem; border-color:var(--border); }
+.stTabs [role="tab"] p { color:var(--muted); font-weight:500; }
+.stTabs [role="tab"][aria-selected="true"] p { color:var(--accent-ink); font-weight:600; }
+.stTabs [role="tab"][aria-selected="true"] .react-aria-SelectionIndicator { background-color:var(--accent) !important; }
+.st-key-start:has(.st-key-results_source) { max-width:100%; }
+.st-key-results_source { padding:.4rem 0; }
+.st-key-results_source [role="radiogroup"] { gap:1rem; }
+.st-key-results_source [data-testid="stRadioOption"] > :has(p) > :first-child:not(:has(p)) { display:none; }
+.st-key-results_source label:has(:checked) p { color:var(--accent); font-weight:600; }
+.st-key-results_source label:has(input:focus-visible) { outline:2px solid var(--accent); }
+.video-title { border-bottom:1px solid var(--border); padding-bottom:1rem; }
+.stApp .video-title h1 { font-size:clamp(1.5rem,3vw,2.1rem); line-height:1.2; padding:0 0 .35rem; overflow-wrap:anywhere; }
+.video-title .video-meta { color:var(--muted); font-size:1rem; }
+.st-key-analysis_status { padding:1rem; border-radius:12px; background:var(--surface); }
+.st-key-analysis_status [role="progressbar"] > div > div { background:var(--accent); }
+[class*="st-key-moment_"] { flex-wrap:nowrap !important; }
+[class*="st-key-moment_"] > :has(.seg-text) { min-width:0; flex:1 1 0; overflow-wrap:anywhere; }
+[class*="st-key-moment_"] { border-left:2px solid var(--border); padding:.55rem .65rem; }
+[class*="st-key-moment_"]:has(.selected-moment) { border-color:var(--accent); background:var(--accent-soft); border-radius:0 10px 10px 0; }
+[class*="st-key-moment_"]:has(.selected-moment) button { box-shadow:inset 0 0 0 1px var(--accent); }
+.st-key-timeline .seg-text { position:relative; }
+.st-key-timeline .seg-text::before { content:""; position:absolute; width:7px; height:7px; background:var(--accent); border-radius:50%; top:.65rem; left:-.75rem; }
 
 /* Expanders, alerts, chat */
 [data-testid="stExpander"] { background: var(--surface); border: 1px solid var(--border) !important; border-radius: 10px !important; }
@@ -244,9 +410,10 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 [data-testid="stColumn"]:has(.sticky-anchor), [data-testid="column"]:has(.sticky-anchor) {
     position: sticky; top: 3.75rem; align-self: flex-start;
 }
+.seek-hint { color:var(--muted); font-size:1rem; line-height:1.5; }
 .now-playing {
     display: flex; align-items: center; gap: 0.6rem; margin: 0.7rem 0 0.2rem;
-    font-size: 0.82rem; color: var(--muted);
+    font-size: 1rem; color: var(--muted);
 }
 .now-playing b { color: var(--accent-ink); font-variant-numeric: tabular-nums; }
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
@@ -255,14 +422,14 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 .stats { display: flex; gap: 1.6rem; flex-wrap: wrap; margin: 0.4rem 0 0.2rem; }
 .stat { display: flex; flex-direction: column; }
 .stat-n { font-family: 'Fraunces', Georgia, serif; font-size: 2rem; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
-.stat-l { font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-top: 0.25rem; }
+.stat-l { font-size: 0.74rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-top: 0.25rem; }
 
 /* Document sheet */
 .sheet {
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     padding: 1.4rem 1.4rem 1.2rem; box-shadow: var(--shadow);
 }
-.sheet-kind { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent-ink); }
+.sheet-kind { font-size: 0.74rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent-ink); }
 .sheet-name { font-family: 'Fraunces', Georgia, serif; font-size: 1.3rem; line-height: 1.25; margin: 0.4rem 0 1rem; overflow-wrap: anywhere; color: var(--ink); }
 .sheet-row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.55rem 0; border-top: 1px solid var(--border); font-size: 0.84rem; color: var(--muted); }
 .sheet-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
@@ -270,11 +437,11 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 
 /* Citation chips */
 .cites { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; align-items: center; }
-.cites-label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-right: 0.2rem; }
+.cites-label { font-size: 0.74rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-right: 0.2rem; }
 .cite-chip {
     display: inline-flex; align-items: baseline; gap: 0.4rem; padding: 0.22rem 0.65rem;
     border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink);
-    font-size: 0.78rem; max-width: 100%;
+    font-size: 0.86rem; max-width: 100%;
 }
 .cite-chip b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cite-chip i { font-style: normal; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
@@ -282,10 +449,10 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 /* Transcript */
 .transcript-box {
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
-    padding: 1.1rem; font-size: 0.86rem; line-height: 1.8; max-height: 320px; overflow-y: auto;
+    padding: 1.1rem; font-size: 1rem; line-height: 1.8; max-height: 320px; overflow-y: auto;
     color: var(--muted); white-space: pre-wrap; word-break: break-word;
 }
-.seg-text { font-size: 0.92rem; line-height: 1.65; color: var(--ink); padding-top: 0.1rem; }
+.seg-text { font-size: 1rem; line-height: 1.65; color: var(--ink); padding-top: 0.1rem; }
 .seg-time { font-variant-numeric: tabular-nums; font-size: 0.8rem; color: var(--muted); padding-top: 0.2rem; }
 
 /* Stepper */
@@ -294,7 +461,7 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 .step-mark {
     width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border);
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 0.68rem; font-weight: 700; flex-shrink: 0; color: var(--on-accent);
+    font-size: 0.74rem; font-weight: 700; flex-shrink: 0; color: var(--on-accent);
 }
 .step-done { color: var(--ink); }
 .step-done .step-mark { background: var(--ok); border-color: var(--ok); }
@@ -306,12 +473,7 @@ hr { border: none !important; border-top: 1px solid var(--border) !important; ma
 @media (prefers-reduced-motion: reduce) { .step-active .step-mark { animation: none; } }
 
 /* Welcome / empty states */
-.howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1.4rem; }
-.howto-item { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.2rem; box-shadow: var(--shadow); }
-.howto-n { font-family: 'Fraunces', Georgia, serif; font-size: 1.8rem; color: var(--accent); line-height: 1; font-style: italic; }
-.howto-t { font-family: 'Fraunces', Georgia, serif; font-size: 1.1rem; margin: 0.6rem 0 0.35rem; color: var(--ink); }
-.howto-d { font-size: 0.86rem; color: var(--muted); line-height: 1.6; }
-.chat-empty { text-align: center; padding: 1.6rem 1rem 1rem; color: var(--muted); font-size: 0.92rem; }
+.chat-empty { text-align: center; padding: 1.6rem 1rem 1rem; color: var(--muted); font-size: 1rem; }
 .chat-empty .display-s { font-family: 'Fraunces', Georgia, serif; font-size: 1.3rem; color: var(--ink); margin-bottom: 0.4rem; }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -473,20 +635,18 @@ def linkify_doc(text: str, unit: str) -> str:
     return DOC_CITE_RE.sub(repl, text or "")
 
 
-def render_ts_buttons(items, prefix: str, per_row: int = 5):
+def render_ts_buttons(items, prefix: str):
     if not items:
         return
-    st.caption("Jump to in the video")
-    for start in range(0, len(items), per_row):
-        row = items[start:start + per_row]
-        cols = st.columns(per_row)
-        for j, (label, secs) in enumerate(row):
-            cols[j].button(
+    st.markdown('<div class="seek-hint">Jump to a timestamp</div>', unsafe_allow_html=True)
+    with st.container(horizontal=True, gap="small"):
+        for index, (label, secs) in enumerate(items):
+            st.button(
                 f"▶ {label}",
-                key=f"ts_{prefix}_{start + j}",
+                key=f"ts_{prefix}_{index}",
                 on_click=seek_to,
                 args=(secs,),
-                use_container_width=True,
+                width="content",
             )
 
 
@@ -539,90 +699,155 @@ def show_player(path: str, start: int):
         st.video(path, start_time=int(start))
 
 
+def briefing_sections(result):
+    yield "Summary", as_markdown(result["summary"]).strip() or "_No summary was produced._"
+    for label, field in [
+        ("Action items", "action_items"),
+        ("Key decisions", "key_decisions"),
+        ("Open questions", "open_questions"),
+    ]:
+        body = as_markdown(result[field]).strip()
+        if body and not re.fullmatch(
+            r"No (action items|key points|key decisions|open questions) found",
+            body.strip(" -*.").strip(), re.I,
+        ):
+            yield label, body
+
+
 def build_briefing(r: dict) -> str:
-    parts = [f"# {r['title']}", "", "## Summary", as_markdown(r["summary"]), "",
-             "## Action items", as_markdown(r["action_items"]), "",
-             "## Key decisions", as_markdown(r["key_decisions"]), "",
-             "## Open questions", as_markdown(r["open_questions"]), ""]
-    return "\n".join(parts)
+    parts = [f"# {r['title']}"]
+    parts.extend(f"## {label}\n{body}" for label, body in briefing_sections(r))
+    return "\n\n".join(parts) + "\n"
 
 
-# ─── Sidebar ────────────────────────────────────────────────────────────────────
+def timestamp_row(key, timestamp, text):
+    selected = timestamp is not None and st.session_state.video_seek == int(timestamp)
+    with st.container(key=f"moment_{key}", horizontal=True, vertical_alignment="top"):
+        if timestamp is not None:
+            st.button(fmt_ts(timestamp), key=key, on_click=seek_to, args=(timestamp,), width=96)
+        style = "seg-text selected-moment" if selected else "seg-text"
+        st.markdown(f'<div class="{style}">{esc(text)}</div>', unsafe_allow_html=True)
+
+
+def suggested_questions(title, segments, visuals):
+    if segments:
+        subject = str(title).strip()
+        if len(subject) > 80:
+            subject = subject[:80].rsplit(" ", 1)[0] + "…"
+        yield f"What are the main points in “{subject}”?"
+    timed = [item["timestamp"] for item in visuals if isinstance(item, dict) and item.get("timestamp") is not None]
+    if timed:
+        yield f"What is happening on screen at {fmt_ts(timed[len(timed) // 2])}?"
+    elif segments:
+        yield "Which moments best illustrate the main point?"
+    if not segments:
+        yield "How does the scene change from start to finish?"
+
+
+# ─── Workspace ───────────────────────────────────────────────────────────────
+def line_icon(path, size=24, css=""):
+    return (
+        f'<svg class="{css}" aria-hidden="true" width="{size}" height="{size}" '
+        'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+        f'stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>'
+    )
+
+
+def welcome(video):
+    heights = [
+        3, 6, 4, 10, 6, 14, 8, 6, 16, 22, 9, 18, 32, 14, 10, 24,
+        12, 27, 47, 21, 37, 59, 32, 16, 29, 12, 19, 8,
+    ]
+    bars = [
+        f'<i style="height:{h}px;opacity:{(i+1)/len(heights):.2f}"></i>'
+        for i, h in enumerate(heights)
+    ]
+    symbol = "M6 3L21 12 6 21Z" if video else "M5 2H14L19 7V22H5ZM9 11H15M9 15H15"
+    title = "Watch less." if video else "Read less."
+    detail = (
+        "Get a summary, ask questions and jump to the exact moment in the video."
+        if video else "Ask questions about a document and check answers against the original text."
+    )
+    st.markdown(
+        f'<div class="intro"><div class="signal">{"".join(bars)}'
+        f'{line_icon(symbol, 38)}{"".join(reversed(bars))}</div>'
+        f'<h1>{title} <em>Understand more.</em></h1><div>{detail}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def benefits(video):
+    items = [
+        ("M4 5H20M4 10H15M4 15H20M4 20H12", "Briefing" if video else "Document overview",
+         "Review the key points." if video else "Check the page or slide count."),
+        ("M3 4H21V17H10L4 21V17H3ZM8 10H9M12 10H13M16 10H17", "Ask questions",
+         "Explore speech and visuals." if video else "Explore details in the text."),
+        ("M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 7V12L16 14", "Timestamps",
+         "Replay a cited moment.") if video else
+        ("M6 3H18V21L12 17L6 21Z", "Citations", "Trace answers to a page or slide."),
+    ]
+    cards = "".join(
+        f'<div>{line_icon(icon)}<strong>{title}</strong><span>{detail}</span></div>'
+        for icon, title, detail in items
+    )
+    st.markdown(f'<div class="benefits">{cards}</div>', unsafe_allow_html=True)
+
+
+with st.container(key="topbar", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+    logo = line_icon("M3 10V14M8 5V19M13 2V22M18 7V17M23 10V14", 34, "mark")
+    st.markdown(
+        f'<div class="wordmark">{logo}<span>Video &amp; Document <b>Search</b></span></div>',
+        unsafe_allow_html=True, width="content",
+    )
+    st.selectbox(
+        "Theme", list(_theme_paths), key="ui_theme",
+        filter_mode=None, label_visibility="collapsed", width=128,
+    )
+
 source = ""
 uploaded_document = None
-
-with st.sidebar:
-    st.markdown(
-        H('<div class="wordmark">Research<em>Desk</em></div>'
-          '<div class="wordmark-sub">Video &amp; document intelligence</div>'),
-        unsafe_allow_html=True
-    )
-
-    st.markdown('<div class="side-label">Workspace</div>', unsafe_allow_html=True)
-
-    mode = st.radio(
-        "Choose mode",
-        ["Video", "Document"],
-        horizontal=True,
-        label_visibility="collapsed"
-    )
-
-    st.markdown('<div class="side-label">Source</div>', unsafe_allow_html=True)
-
-    if mode == "Video":
-        source = st.text_input(
-            "Video URL or File Path",
-            placeholder="https://youtube.com/watch?v=… or /path/to/video.mp4"
+with st.container(key="start"):
+    intro = st.empty()
+    current_mode = st.session_state.get("workspace", "Video")
+    has_result = bool(st.session_state.result if current_mode == "Video" else st.session_state.document_result)
+    with st.container(key="results_source" if has_result else "source_panel"):
+        controls = st.columns([2, 1], vertical_alignment="center") if has_result else None
+        selector = controls[0] if controls else st
+        mode = selector.radio(
+            "Choose workspace", ["Video", "Document"], horizontal=True, width="stretch", key="workspace",
+            format_func=lambda item: ":material/movie: Video" if item == "Video" else ":material/description: Document",
+            label_visibility="collapsed",
         )
+        is_video = mode == "Video"
+        if not has_result:
+            with intro.container():
+                welcome(is_video)
 
-        run_btn = st.button(
-            "Analyse video",
-            type="primary",
-            use_container_width=True
-        )
-
-    else:
-        uploaded_document = st.file_uploader(
-            "Upload Document",
-            type=["pdf", "docx", "pptx", "txt", "md"]
-        )
-
-        run_btn = st.button(
-            "Analyse document",
-            type="primary",
-            use_container_width=True
-        )
-
-    if mode == "Video" and st.session_state.pipeline_done:
-        st.markdown('<div class="side-label">Last analysis</div>', unsafe_allow_html=True)
-        st.markdown(
-            stepper_html(video_steps(st.session_state.pipeline_steps), st.session_state.pipeline_steps),
-            unsafe_allow_html=True
-        )
-
-    st.markdown('<div class="side-label">Appearance</div>', unsafe_allow_html=True)
-    st.toggle("Dark theme", key="ui_dark_mode")
-
-
-# ─── Main header ────────────────────────────────────────────────────────────────
-_show_video_result = mode == "Video" and bool(st.session_state.result)
-_show_doc_result = mode == "Document" and bool(st.session_state.document_result)
-
-if not (_show_video_result or _show_doc_result):
-    if mode == "Video":
-        masthead(
-            "Video workspace",
-            "Watch less. Understand more.",
-            "Transcribe, summarise and question any video — with every answer "
-            "tied to a timestamp you can jump to."
-        )
-    else:
-        masthead(
-            "Document workspace",
-            "Read once. Ask anything.",
-            "Upload a document and interrogate it — every answer cites the "
-            "page or slide it came from."
-        )
+        with controls[1].expander("Change source") if controls else st.container():
+            if is_video:
+                field, action = (st, st) if controls else st.columns([3, 1.3], vertical_alignment="bottom")
+                source = field.text_input(
+                    "Video URL or file path", placeholder="YouTube link, MP4 URL or local path",
+                    icon=":material/link:",
+                )
+            else:
+                uploaded_document = st.file_uploader(
+                    "Upload a document", type=["pdf", "docx", "pptx", "txt", "md"],
+                    max_upload_size=20,
+                )
+                action = st
+            run_btn = action.button(
+                f"Analyse {mode.lower()}", type="primary", width="stretch", icon=":material/arrow_forward:",
+            )
+            if is_video and st.session_state.pipeline_done:
+                st.markdown(
+                    stepper_html(video_steps(st.session_state.pipeline_steps), st.session_state.pipeline_steps),
+                    unsafe_allow_html=True,
+                )
+    status = st.empty()
+    if not has_result and not run_btn:
+        with status.container():
+            benefits(is_video)
 
 
 # ─── Run Pipeline ───────────────────────────────────────────────────────────────
@@ -638,32 +863,24 @@ if run_btn:
             st.session_state.result = None
             st.session_state.chat_history = []
             st.session_state.pipeline_steps = {}
-            st.session_state.video_seek = 0
+            st.session_state.video_seek = None
 
-            progress_placeholder = st.empty()
-            stepper_placeholder = st.empty()
-
-            def render_live(failed=None):
-                stepper_placeholder.markdown(
-                    stepper_html(
-                        video_steps(st.session_state.pipeline_steps),
-                        st.session_state.pipeline_steps,
-                        failed
-                    ),
-                    unsafe_allow_html=True
-                )
+            intro.empty()
+            with status.container(key="analysis_status"):
+                progress_placeholder = st.empty()
 
             def update_step(key, state):
-                st.session_state.pipeline_steps[key] = state
-                render_live()
+                states = st.session_state.pipeline_steps
+                states[key] = state
+                steps = video_steps(states)
+                completed = sum(states.get(k) == "done" for k, _ in steps)
+                label = dict(steps).get(key, "Analysing video")
+                progress_placeholder.progress(
+                    completed / len(steps),
+                    text=f"{label} · {completed} of {len(steps)} stages complete",
+                )
 
             try:
-                with progress_placeholder.container():
-                    st.info(
-                        "Analysis in progress. Long videos can take several "
-                        "minutes — this page updates as each stage finishes."
-                    )
-
                 result = run_pipeline(source, update_step)
                 st.session_state.result = result
                 visual_count = result["visual_count"]
@@ -679,17 +896,10 @@ if run_btn:
                 st.rerun()
 
             except Exception as e:
-                failed_key = None
-                for key in st.session_state.pipeline_steps:
-                    if st.session_state.pipeline_steps.get(key) == "active":
-                        failed_key = key
-                        st.session_state.pipeline_steps[key] = "pending"
-
-                render_live(failed_key)
-
-                progress_placeholder.error(
-                    f"Analysis stopped: {e}. Check the source and try again."
-                )
+                detail = str(e).rstrip(".")
+                if "Temporary failure in name resolution" in detail:
+                    detail = "The server could not reach an analysis service"
+                progress_placeholder.error(f"Analysis stopped: {detail}. Please try again.")
 
     else:
 
@@ -825,10 +1035,10 @@ if mode == "Video" and st.session_state.result:
     visuals = r.get("visual_descriptions") or []
     video_path = r.get("video_path")
 
-    masthead(
-        "Video workspace",
-        r["title"],
-        f"{len(segments)} transcript segments · {len(visuals)} on-screen notes"
+    st.markdown(
+        f'<div class="video-title"><h1>{esc(r["title"])}</h1>'
+        f'<span class="video-meta">{len(segments)} transcript segments · {len(visuals)} on-screen notes</span></div>',
+        unsafe_allow_html=True,
     )
 
     left, right = st.columns([5, 6], gap="large")
@@ -841,14 +1051,14 @@ if mode == "Video" and st.session_state.result:
 
         if video_path and (os.path.exists(str(video_path)) or str(video_path).startswith("http")):
             show_player(video_path, seek)
-            if seek > 0:
+            if st.session_state.video_seek is not None:
                 st.markdown(
                     H(f'<div class="now-playing"><span class="pulse-dot"></span>'
-                      f'<span>Playing from <b>{fmt_ts(seek)}</b></span></div>'),
+                      f'<span>Selected timestamp <b>{fmt_ts(seek)}</b></span></div>'),
                     unsafe_allow_html=True
                 )
             else:
-                st.caption("Click any timestamp in the briefing, transcript or chat to jump the player.")
+                st.markdown('<div class="seek-hint">Select a timestamp to jump to that moment.</div>', unsafe_allow_html=True)
         else:
             st.warning(
                 "The video file is no longer available on disk, so playback is "
@@ -872,22 +1082,10 @@ if mode == "Video" and st.session_state.result:
 
         # Briefing
         with tab_brief:
-            section_head("Summary", "overview")
-            with st.container(border=True):
-                st.markdown(as_markdown(r["summary"]) or "_No summary was produced._")
-
-            for label, note, field in [
-                ("Action items", "to do", "action_items"),
-                ("Key decisions", "agreed", "key_decisions"),
-                ("Open questions", "unresolved", "open_questions"),
-            ]:
-                section_head(label, note)
+            for label, body in briefing_sections(r):
+                section_head(label)
                 with st.container(border=True):
-                    body = as_markdown(r[field]).strip()
-                    if body:
-                        st.markdown(body)
-                    else:
-                        st.caption("Nothing identified in this video.")
+                    st.markdown(body)
 
         # Conversation
         with tab_chat:
@@ -927,10 +1125,7 @@ if mode == "Video" and st.session_state.result:
                       'Answers cite timestamps you can click.</div>'),
                     unsafe_allow_html=True
                 )
-                for idx, prompt in enumerate([
-                    "Summarise the key points of this video.",
-                    "What is shown on screen?",
-                ]):
+                for idx, prompt in enumerate(suggested_questions(r["title"], segments, visuals)):
                     st.button(
                         prompt,
                         key=f"suggest_video_{idx}",
@@ -941,7 +1136,7 @@ if mode == "Video" and st.session_state.result:
             with st.form("video_ask_form", clear_on_submit=True):
                 user_input = st.text_input(
                     "Your question",
-                    placeholder="What does the diagram show?",
+                    placeholder="Ask about a moment in this video…",
                     label_visibility="collapsed",
                     key="video_question"
                 )
@@ -999,23 +1194,7 @@ if mode == "Video" and st.session_state.result:
                     st.caption("No segments match your search.")
 
                 for i, seg in indexed[page * PAGE:(page + 1) * PAGE]:
-                    c1, c2 = st.columns([1, 5], gap="small")
-                    with c1:
-                        if seg.get("start") is not None:
-                            st.button(
-                                fmt_ts(seg["start"]),
-                                key=f"seg_{i}",
-                                on_click=seek_to,
-                                args=(seg["start"],),
-                                use_container_width=True,
-                            )
-                        else:
-                            st.markdown('<div class="seg-time">—</div>', unsafe_allow_html=True)
-                    with c2:
-                        st.markdown(
-                            f'<div class="seg-text">{esc(str(seg["text"]).strip())}</div>',
-                            unsafe_allow_html=True
-                        )
+                    timestamp_row(f"seg_{i}", seg.get("start"), str(seg["text"]).strip())
             else:
                 st.caption("Timed segments aren't available for this video — the plain transcript is below.")
 
@@ -1029,25 +1208,10 @@ if mode == "Video" and st.session_state.result:
         with tab_visual:
             if not visuals:
                 st.caption("No on-screen descriptions were generated for this video.")
-            for i, item in enumerate(visuals):
-                ts = item.get("timestamp") if isinstance(item, dict) else None
-                c1, c2 = st.columns([1, 5], gap="small")
-                with c1:
-                    if ts is not None:
-                        st.button(
-                            fmt_ts(ts),
-                            key=f"vis_{i}",
-                            on_click=seek_to,
-                            args=(ts,),
-                            use_container_width=True,
-                        )
-                    else:
-                        st.markdown('<div class="seg-time">—</div>', unsafe_allow_html=True)
-                with c2:
-                    st.markdown(
-                        f'<div class="seg-text">{esc(describe_visual(item))}</div>',
-                        unsafe_allow_html=True
-                    )
+            with st.container(key="timeline", gap=None):
+                for i, item in enumerate(visuals):
+                    ts = item.get("timestamp") if isinstance(item, dict) else None
+                    timestamp_row(f"vis_{i}", ts, describe_visual(item))
 
 
 # ─── Document Results ──────────────────────────────────────────────────────────
@@ -1160,32 +1324,3 @@ elif mode == "Document" and st.session_state.document_result:
             ):
                 st.session_state.document_chat_history = []
                 st.rerun()
-
-
-# ─── Empty State ────────────────────────────────────────────────────────────────
-elif (
-    (mode == "Video" and not st.session_state.result)
-    or
-    (mode == "Document" and not st.session_state.document_result)
-):
-
-    if not run_btn:
-        if mode == "Video":
-            steps = [
-                ("1", "Add a source", "Paste a supported video URL or a local file path in the sidebar."),
-                ("2", "Analyse", "The video is transcribed, summarised and its on-screen visuals are described, in one pass. Long videos take a while."),
-                ("3", "Ask and jump", "Every answer cites timestamps. Click one and the player jumps there."),
-            ]
-        else:
-            steps = [
-                ("1", "Upload", "Add a PDF, DOCX, PPTX, TXT or Markdown file in the sidebar."),
-                ("2", "Analyse", "The text is extracted, split into chunks, embedded and indexed for this document alone."),
-                ("3", "Ask and verify", "Answers cite the document and the page or slide, so you can check the source."),
-            ]
-
-        items = "".join(
-            f'<div class="howto-item"><div class="howto-n">{n}</div>'
-            f'<div class="howto-t">{esc(t)}</div><div class="howto-d">{esc(d)}</div></div>'
-            for n, t, d in steps
-        )
-        st.markdown(H(f'<div class="howto">{items}</div>'), unsafe_allow_html=True)
