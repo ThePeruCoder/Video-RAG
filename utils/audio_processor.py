@@ -84,8 +84,9 @@ def download_yt_video(url: str) -> str:
         "format": "bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]/best",
         "outtmpl": output_path,
         "merge_output_format": "mp4",
-        "quiet": True,
-        "no_warnings": True,
+        "quiet": False,
+        "no_warnings": False,
+        "verbose" : True,
         "js_runtimes": {"deno": {"path": str(deno.find_deno_bin())}},
     }
 
