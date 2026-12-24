@@ -181,7 +181,7 @@ flowchart TB
 
 ## Quick start
 
-For the full app, get API keys for [Groq](https://groq.com), [Google Gemini](https://ai.google.dev) and [Voyage AI](https://www.voyageai.com). Create a [Neon](https://neon.tech) PostgreSQL database with the `pgvector` extension and the [required tables](#database-tables). Existing installations can reuse the same tables for YouTube.
+For the full app, get API keys for [Groq](https://groq.com), [Google Gemini](https://ai.google.dev) and [Voyage AI](https://www.voyageai.com). Create a [Neon](https://neon.tech) PostgreSQL database and copy its connection string into `DATABASE_URL`. The app [sets up pgvector and the tables automatically](#database-tables) on first use.
 
 Document RAG uses Groq, Voyage AI and Neon. Video analysis also uses Gemini. Each provider’s quotas and pricing apply.
 
@@ -265,7 +265,7 @@ uv run python main.py
 2. For other sources, [the media processor](utils/audio_processor.py) uses a local file, downloads direct media or uses yt-dlp for other platforms. It converts audio to 16 kHz mono WAV and creates eight-minute chunks. [Groq Whisper](core/transcriber.py) transcribes the chunks in English.
 3. Groq generates the title, summary, action items, key decisions and open questions. Silent YouTube videos use visual descriptions for the briefing.
 4. For non-YouTube media, [FFmpeg](utils/video_processor.py) samples up to 20 frames at intervals of at least 30 seconds. [Gemini](core/vision_analyzer.py) describes each frame.
-5. **Index** ([`core/neon_vector_store.py`](core/neon_vector_store.py)): transcript segments are grouped into chunks of about 500 characters, with the last segment repeated at the start of the next. Each visual description becomes its own chunk. All chunks are embedded and stored in `video_chunks`, tagged `transcript` or `visual`.
+5. [The indexer](core/neon_vector_store.py) groups transcript segments into chunks of about 500 characters, carrying the last segment into the next chunk for context. It stores each distinct visual description at a given timestamp once. The same description at different timestamps stays searchable at each moment.
 6. **Ask** ([`core/rag.py`](core/rag.py)): hybrid retrieval, reranking, then a Groq answer with `[MM:SS]` citations.
 
 </details>
@@ -301,7 +301,7 @@ Both answer prompts tell the model to use only the retrieved context. The video 
 <summary><b>Design notes</b></summary>
 
 - **Source IDs.** YouTube videos use their canonical watch URL. Other videos use the supplied URL or path. A document is identified by the SHA-256 of its file contents.
-- **Re-indexing.** Re-analysing a document replaces its rows. Video indexing replaces transcript chunks when it writes a new transcript and appends visual descriptions. If Gemini returns visual notes without speech for a YouTube video, the app skips transcript indexing. Any earlier transcript for that URL remains searchable.
+- **Re-indexing.** Re-analysing a document replaces its rows. For videos, the app [replaces speech and visuals together](#video-re-indexing).
 - **Parent-child chunks.** Small child chunks are what gets searched, which keeps matches precise. The larger parent chunk is what the LLM reads, which keeps the surrounding context.
 - **One table for spoken and on-screen content.** Transcript and frame-description chunks share `video_chunks`, told apart by `source_type`, so a single query can retrieve either.
 
@@ -329,28 +329,36 @@ For YouTube, the prompt asks Gemini for up to 20 visual descriptions. The app ac
 
 ## Database tables
 
-The code never creates tables, so they must exist before you index anything. These are the columns it reads and writes, taken from its queries:
+On the first database connection, the app checks for pgvector and all three tables. If anything is missing, it runs [`core/schema.sql`](core/schema.sql). Use a Neon role that can enable the `vector` extension and create tables for initial setup. Existing tables and their data are preserved. Setup does not migrate incompatible schemas.
 
-```text
-video_chunks            id, video_id, chunk_index, content, embedding,
-                        start_seconds, end_seconds, source_type, content_tsv
+| Table | Contents |
+| --- | --- |
+| `video_chunks` | Timestamped speech and visual descriptions |
+| `document_parent_chunks` | Longer passages used to answer questions |
+| `document_chunks` | Searchable excerpts linked to their parent passages |
 
-document_chunks         id, document_id, document_name, chunk_index, content, embedding,
-                        page_number, section, heading_level, parent_id, content_tsv
+Both searchable tables store Voyage embeddings and generate the English full-text search column from each chunk’s content.
 
-document_parent_chunks  id, document_id, document_name, parent_index, content,
-                        page_number, section, heading_level
-```
+### Video re-indexing
 
-- `embedding` is a pgvector column, and its dimension has to match the output of `voyage-4`.
-- `content_tsv` is a `tsvector` used by the full-text queries. The code's `INSERT` statements don't write it, so the database has to fill it from `content`.
+The app prepares the new embeddings before replacing a video’s transcript and visual chunks in one transaction. If embedding or the database write fails, the previous index stays intact. A successful analysis with only visuals removes any earlier transcript for that video.
+
+**To clear duplicates from older versions**, analyse each affected video once. The app leaves other videos untouched.
+
+We verified this in Chrome against Neon using [Me at the zoo](https://www.youtube.com/watch?v=jNQXAC9IVRw). The video started with 15 visual rows. The first successful run replaced them with five, and the second replaced all five again, confirmed by new row IDs. Both runs stored one transcript chunk. Gemini’s output can vary, so the number of notes may differ between runs.
 
 ## Project structure
 
-```
+```text
 .
 ├── app.py                    # Streamlit app (video and document modes)
 ├── main.py                   # command-line video pipeline
+├── assets/
+│   ├── banner.png            # README banner
+│   ├── document-dark.png     # document workspace previews
+│   ├── document-light.png
+│   ├── video-dark.png        # video workspace previews
+│   └── video-light.png
 ├── core/
 │   ├── video_pipeline.py     # shared Streamlit and CLI video workflow
 │   ├── youtube_analyzer.py   # Gemini URL analysis and timestamp validation
@@ -359,7 +367,8 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 │   ├── extractor.py          # action items, decisions, open questions
 │   ├── vision_analyzer.py    # Gemini frame descriptions
 │   ├── embeddings.py         # Voyage AI embeddings with rate-limit retries
-│   ├── neon_vector_store.py  # indexing, hybrid search, RRF, reranking
+│   ├── schema.sql            # pgvector, chunk tables and full-text search columns
+│   ├── neon_vector_store.py  # schema setup, atomic video re-indexing and hybrid search
 │   └── rag.py                # prompts, answer chains, query rewriting
 ├── utils/
 │   ├── audio_processor.py    # download, WAV conversion, audio chunking
@@ -367,12 +376,16 @@ document_parent_chunks  id, document_id, document_name, parent_index, content,
 │   ├── video_processor.py    # frame extraction
 │   ├── document_processor.py # PDF, DOCX, PPTX, TXT, MD extraction
 │   └── document_chunker.py   # parent-child chunking
-├── pyproject.toml            # dependencies
-├── requirements.txt          # pip dependencies
-├── uv.lock
-├── packages.txt              # system package (ffmpeg) for the hosted app
-└── .python-version
+├── .gitignore                # local secrets, generated files and test.py
+├── .python-version           # Python version for local development
+├── packages.txt              # FFmpeg for Streamlit Community Cloud
+├── pyproject.toml            # project metadata and Python dependencies
+├── README.md                 # setup, usage and architecture
+├── requirements.txt          # pip dependencies for deployment
+└── uv.lock                   # locked dependency versions for uv
 ```
+
+**Local files.** Git ignores `.env`, the local unit test file `test.py` and the `downloads/`, `frames/` and `logs/` directories. If you have `test.py` locally, run it with `uv run python test.py`.
 
 ## Troubleshooting
 
@@ -388,6 +401,8 @@ Wait a little and select **Analyse video** again. If it keeps happening, allow m
 | Message or behaviour | Meaning |
 | --- | --- |
 | Missing API key or database URL | Check the project’s `.env` locally or the app’s top-level Secrets on Streamlit Cloud. |
+| `Database setup needs permission to enable pgvector and create tables` | Use the Neon database owner or another role with the required permissions for the first connection. |
+| `The server could not reach an analysis service` | The app could not resolve a service hostname. Retry the analysis. If it persists, check DNS connectivity from the machine running Streamlit to Neon and the API providers. |
 | `Gemini YouTube analysis failed (429)` | Check your Gemini rate limits and remaining quota before retrying. |
 | `Gemini YouTube analysis failed (403)` | Check the Gemini key’s permissions and model access. This response comes from Gemini. The app never downloads the YouTube media. |
 | `Gemini reached its output limit` | Try a shorter public video. The app rejects truncated results before indexing. |
@@ -417,6 +432,6 @@ Wait a little and select **Analyse video** again. If it keeps happening, allow m
 
 ### Services and storage
 
-- **Setup and availability.** Both workflows require internet access, hosted APIs and [database tables](#database-tables) you create in Neon. Quotas and temporary outages can interrupt analysis. See [troubleshooting](#troubleshooting).
+- **Availability.** Both workflows require internet access, hosted APIs and a working Neon connection. Quotas and temporary outages can interrupt analysis. See [troubleshooting](#troubleshooting).
 - **Indexing time.** The embedding client waits 21 seconds between batches of 16 chunks. The progress bar counts completed stages, so a long indexing stage can leave it unchanged for a while.
-- **Re-analysis.** Re-indexing a document replaces its rows. Re-analysing a video appends visual notes, which can produce duplicate matches. If a YouTube analysis returns visuals without speech, an earlier transcript for that URL can remain searchable. Clearing a conversation leaves the indexed data in Neon.
+- **Data retention.** Clearing a conversation leaves indexed content in Neon.

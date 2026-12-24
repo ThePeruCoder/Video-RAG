@@ -11,6 +11,34 @@ from pgvector import Vector
 from core.embeddings import VoyageEmbeddings
 
 
+_initialized_databases = set()
+
+
+def _ensure_schema(conn, database_url):
+    if database_url in _initialized_databases:
+        return
+
+    # Serialize first use across workers. Existing installations need no DDL rights.
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(734913, 1)")
+        ready = conn.execute("""
+            SELECT to_regtype('vector') IS NOT NULL
+               AND to_regclass('video_chunks') IS NOT NULL
+               AND to_regclass('document_parent_chunks') IS NOT NULL
+               AND to_regclass('document_chunks') IS NOT NULL
+        """).fetchone()[0]
+        if not ready:
+            try:
+                conn.execute(Path(__file__).with_name("schema.sql").read_text())
+            except psycopg.errors.InsufficientPrivilege as error:
+                raise RuntimeError(
+                    "Database setup needs permission to enable pgvector and create "
+                    "tables. Use the Neon database owner for initial setup."
+                ) from error
+
+    _initialized_databases.add(database_url)
+
+
 def get_connection():
     from dotenv import load_dotenv
     load_dotenv()
@@ -21,7 +49,12 @@ def get_connection():
         raise RuntimeError("DATABASE_URL missing from .env")
 
     conn = psycopg.connect(database_url)
-    register_vector(conn)
+    try:
+        _ensure_schema(conn, database_url)
+        register_vector(conn)
+    except Exception:
+        conn.close()
+        raise
 
     return conn
 
@@ -107,61 +140,79 @@ def create_chunks(
     return docs
 
 
-def index_transcript(
-    video_id: str,
-    transcript: str,
-    segments: list[dict] | None = None
-):
-    docs = create_chunks(transcript, segments)
+def _replace_video_chunks(video_id, docs, source_types):
+    texts = [doc.page_content for doc in docs]
+    vectors = VoyageEmbeddings().embed_documents(texts) if texts else []
+    if len(vectors) != len(docs):
+        raise RuntimeError("Embedding count does not match video chunk count.")
 
-    embeddings = VoyageEmbeddings()
+    # Lock only during the write so simultaneous analyses cannot append two sets.
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(734914, hashtext(%s))", (video_id,))
+        cur.execute(
+            "DELETE FROM video_chunks WHERE video_id = %s AND source_type = ANY(%s)",
+            (video_id, source_types),
+        )
+        for doc, vector in zip(docs, vectors):
+            metadata = doc.metadata
+            cur.execute(
+                """
+                INSERT INTO video_chunks (
+                    video_id, chunk_index, content, embedding,
+                    start_seconds, end_seconds, source_type
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    video_id, metadata["chunk_index"], doc.page_content, Vector(vector),
+                    metadata.get("start_seconds"), metadata.get("end_seconds"),
+                    metadata["source_type"],
+                ),
+            )
+    return len(docs)
 
-    vectors = embeddings.embed_documents(
-        [doc.page_content for doc in docs]
+
+def index_transcript(video_id: str, transcript: str, segments=None):
+    return _replace_video_chunks(
+        video_id, create_chunks(transcript, segments), ["transcript"]
     )
 
-    with get_connection() as conn:
-        with conn.cursor() as cur:
 
-            # Replace existing chunks for this video.
-            cur.execute(
-                    """
-                    DELETE FROM video_chunks
-                    WHERE video_id = %s
-                    AND source_type = 'transcript'
-                    """,
-                    (video_id,)
-                )
+def _visual_chunks(descriptions):
+    docs = []
+    seen = set()
+    for item in descriptions:
+        text = item.get("description", "").strip()
+        if not text:
+            continue
+        timestamp = item["timestamp"]
+        key = (timestamp, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        docs.append(Document(
+            page_content=text,
+            metadata={
+                "chunk_index": len(docs),
+                "start_seconds": timestamp,
+                "end_seconds": timestamp,
+                "source_type": "visual",
+            },
+        ))
+    return docs
 
-            for doc, vector in zip(docs, vectors):
-                metadata = doc.metadata
 
-                cur.execute(
-                    """
-                    INSERT INTO video_chunks (
-                        video_id,
-                        chunk_index,
-                        content,
-                        embedding,
-                        start_seconds,
-                        end_seconds,
-                        source_type
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        video_id,
-                        metadata["chunk_index"],
-                        doc.page_content,
-                        vector,
-                        metadata.get("start_seconds"),
-                        metadata.get("end_seconds"),
-                        metadata.get("source_type", "transcript")
-                    )
-                )
+def index_visual_descriptions(video_id: str, descriptions: list[dict]) -> int:
+    return _replace_video_chunks(video_id, _visual_chunks(descriptions), ["visual"])
 
-    print(f"Indexed {len(docs)} chunks in Neon.")
-    return len(docs)
+
+def index_video(video_id: str, transcript: str, segments: list[dict], visuals: list[dict]) -> int:
+    """Replace both sources atomically, including videos with only one source."""
+    speech = create_chunks(transcript, segments) if transcript.strip() or segments else []
+    frames = _visual_chunks(visuals)
+    if not speech and not frames:
+        raise ValueError("No video chunks available.")
+    _replace_video_chunks(video_id, speech + frames, ["transcript", "visual"])
+    return len(frames)
 
 
 def search_similar_chunks(
@@ -364,72 +415,6 @@ def search_hybrid_video_chunks(
     )
 
     return results
-
-
-def index_visual_descriptions(
-    video_id: str,
-    descriptions: list[dict]
-) -> int:
-
-    if not descriptions:
-        return 0
-
-    docs = [
-        Document(
-            page_content=item["description"],
-            metadata={
-                "chunk_index": index,
-                "start_seconds": item["timestamp"],
-                "end_seconds": item["timestamp"],
-                "source_type": "visual"
-            }
-        )
-        for index, item in enumerate(descriptions)
-        if item.get("description", "").strip()
-    ]
-
-    if not docs:
-        return 0
-
-    embeddings = VoyageEmbeddings()
-
-    vectors = embeddings.embed_documents(
-        [doc.page_content for doc in docs]
-    )
-
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-
-            for doc, vector in zip(docs, vectors):
-                metadata = doc.metadata
-
-                cur.execute(
-                    """
-                    INSERT INTO video_chunks (
-                        video_id,
-                        chunk_index,
-                        content,
-                        embedding,
-                        start_seconds,
-                        end_seconds,
-                        source_type
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        video_id,
-                        metadata["chunk_index"],
-                        doc.page_content,
-                        vector,
-                        metadata["start_seconds"],
-                        metadata["end_seconds"],
-                        metadata["source_type"]
-                    )
-                )
-
-    print(f"Indexed {len(docs)} visual descriptions in Neon.")
-    return len(docs)
-
 
 
 def index_document(

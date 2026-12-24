@@ -3,8 +3,8 @@
 from contextlib import contextmanager
 
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
-from core.neon_vector_store import index_visual_descriptions
-from core.rag import build_rag_chain, load_rag_chain
+from core.neon_vector_store import index_video
+from core.rag import load_rag_chain
 from core.summarizer import generate_title, summarize
 from core.transcriber import transcribe_all
 from core.vision_analyzer import describe_frames
@@ -59,11 +59,8 @@ def run_pipeline(source: str, update_step=None) -> dict:
 
     with stage("rag"):
         video_id = url or source
-        if url and not segments:
-            rag_chain = load_rag_chain(video_id)
-        else:
-            rag_chain = build_rag_chain(transcript, segments, video_id=video_id)
-        visual_count = index_visual_descriptions(video_id, visuals)
+        visual_count = index_video(video_id, transcript, segments, visuals)
+        rag_chain = load_rag_chain(video_id)
 
     return {
         "title": title,
