@@ -4,6 +4,7 @@ import re
 
 import pymupdf
 from docx import Document as DocxDocument
+from docx.table import Table
 from pptx import Presentation
 
 
@@ -48,7 +49,22 @@ def process_document(file_path: str) -> list[dict]:
         current_section = None
         current_heading_level = None
 
-        for paragraph in document.paragraphs:
+        for block in document.iter_inner_content():
+            if isinstance(block, Table):
+                for row in block.rows:
+                    text = " | ".join(
+                        cell.text.strip() for cell in row.cells
+                    )
+
+                    if text.strip():
+                        content.append({
+                            "text": text,
+                            "section": current_section,
+                            "heading_level": current_heading_level
+                        })
+                continue
+
+            paragraph = block
             text = paragraph.text.strip()
 
             if not text:
@@ -71,19 +87,6 @@ def process_document(file_path: str) -> list[dict]:
                 "section": current_section,
                 "heading_level": current_heading_level
             })
-
-        for table in document.tables:
-            for row in table.rows:
-                text = " | ".join(
-                    cell.text.strip() for cell in row.cells
-                )
-
-                if text.strip():
-                    content.append({
-                        "text": text,
-                        "section": current_section,
-                        "heading_level": current_heading_level
-                    })
 
         if content:
             pages.append({

@@ -2,7 +2,9 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
-import os 
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+import os
+import re
 import time
 from groq import RateLimitError
 
@@ -43,6 +45,36 @@ def invoke_with_retry(chain, transcript: str) -> str:
             print(f"Rate limit reached. Retrying in {wait_time}s...")
             time.sleep(wait_time)
 
+
+# Each byte-level BPE token consumes at least one byte. This conservative
+# upper bound leaves room for the system prompt and response without a tokenizer download.
+_TRANSCRIPT_BUDGET = 32_000
+
+
+def _extract(chain, transcript: str, empty_result: str) -> str:
+    if len(transcript.encode()) <= _TRANSCRIPT_BUDGET:
+        return invoke_with_retry(chain, transcript)
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=_TRANSCRIPT_BUDGET,
+        length_function=lambda text: len(text.encode()),
+        chunk_overlap=0,
+        keep_separator="end",
+        strip_whitespace=False,
+        separators=["\n\n", "\n", ". ", " ", ""],
+    )
+    # Merge locally so a large list of results never becomes another oversized prompt.
+    items = {}
+    for chunk in splitter.split_text(transcript):
+        response = invoke_with_retry(chain, chunk)
+        for item in re.split(r"(?m)^[ \t]*\d+[.)][ \t]+", response):
+            item = item.strip()
+            if item and item != empty_result:
+                items[item] = None
+
+    return "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1)) or empty_result
+
+
 def extract_action_items(transcript:str)->str:
     chain = build_chain(
          """You are an expert video content analyst. From the video transcript,
@@ -56,7 +88,7 @@ For each provide:
 Format as a numbered list. If none found, say 'No action items found.'"""
     )
 
-    return invoke_with_retry(chain,transcript)
+    return _extract(chain, transcript, "No action items found.")
 
 
 def extract_key_decisions(transcript: str) -> str:
@@ -66,7 +98,7 @@ decisions, conclusions, or recommendations explicitly stated in the video.
 Format as a numbered list.
 If none found, say 'No key points found.'"""
     )
-    return invoke_with_retry(chain,transcript)
+    return _extract(chain, transcript, "No key points found.")
 
 
 def extract_questions(transcript: str) -> str:
@@ -76,4 +108,4 @@ unresolved topics, or issues explicitly identified for further investigation.
 Format as a numbered list.
 If none found, say 'No open questions found.'"""
     )
-    return invoke_with_retry(chain,transcript)
+    return _extract(chain, transcript, "No open questions found.")
