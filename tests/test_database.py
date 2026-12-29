@@ -2,19 +2,20 @@ import os
 import unittest
 from unittest.mock import patch
 
+from core import database, indexing
 from core import neon_vector_store as store
 from tests.video_fixtures import DATA, TEST_URL
 
 
 class DatabaseTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(store, "_initialized_databases", set()))
+        self.enterContext(patch.object(database, "_initialized_databases", set()))
         self.enterContext(patch.dict(os.environ, DATABASE_URL="offline"))
-        self.conn = self.enterContext(patch.object(store.psycopg, "connect")).return_value
-        self.register = self.enterContext(patch.object(store, "register_vector"))
+        self.conn = self.enterContext(patch.object(database.psycopg, "connect")).return_value
+        self.register = self.enterContext(patch.object(database, "register_vector"))
         self.conn.execute.return_value.fetchone.return_value = (True,)
         self.cur = self.conn.__enter__.return_value.cursor.return_value.__enter__.return_value
-        self.embed = self.enterContext(patch.object(store, "VoyageEmbeddings")).return_value.embed_documents
+        self.embed = self.enterContext(patch.object(indexing, "VoyageEmbeddings")).return_value.embed_documents
         self.embed.side_effect = lambda texts: [[1., 0.] for _ in texts]
 
     def test_setup_once_before_registration(self):
@@ -35,7 +36,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(any("CREATE " in c.args[0] for c in self.conn.execute.call_args_list))
 
     def test_failed_setup_retries(self):
-        self.conn.execute.side_effect = [None, self.conn, store.psycopg.errors.InsufficientPrivilege()]
+        self.conn.execute.side_effect = [None, self.conn, database.psycopg.errors.InsufficientPrivilege()]
         self.conn.fetchone.return_value = (False,)
         with self.assertRaisesRegex(RuntimeError, "permission"):
             store.get_connection()
