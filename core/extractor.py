@@ -1,36 +1,19 @@
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough, RunnableLambda
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-import os
 import re
 import time
+
 from groq import RateLimitError
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+from core.chat_model import create_chat_model, text_chain
+
 
 def get_llm():
-    return ChatGroq(
-        model="openai/gpt-oss-120b",
-        groq_api_key=os.getenv("GROQ_API_KEY"),
-        temperature=0.2
-    )
+    return create_chat_model(temperature=0.2)
 
 
 def build_chain(system_prompt: str):
-    llm = get_llm()
+    return text_chain(get_llm(), system_prompt)
 
-    chain = (
-        RunnablePassthrough()
-        | RunnableLambda(lambda x: {"text": x})
-        | ChatPromptTemplate.from_messages([
-            ("system", system_prompt),
-            ("human", "{text}"),
-        ])
-        | llm
-        | StrOutputParser()
-    )
-
-    return chain
 
 def invoke_with_retry(chain, transcript: str) -> str:
     for attempt in range(3):

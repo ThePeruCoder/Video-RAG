@@ -146,76 +146,45 @@ def _download_media(source: str, *, audio_only: bool) -> str:
     return _download(source, "audio" if audio_only else "video")
 
 
-def process_input(source: str) -> list[dict]:
-
+def _resolve_source(source: str, *, audio_only: bool) -> str:
     source = source.strip()
-
     if not source:
         raise ValueError("Please provide a video URL or local media file.")
 
     if source.startswith(("http://", "https://")):
-        print("Detected video URL. Downloading audio...")
-        source_audio_path = _download_media(source, audio_only=True)
+        print("Detected video URL. Downloading audio..." if audio_only else "Downloading video...")
+        return _download_media(source, audio_only=audio_only)
 
-    else:
-        if not os.path.isfile(source):
-            raise FileNotFoundError(f"Input file not found: {source}")
+    if not os.path.isfile(source):
+        raise FileNotFoundError(f"Input file not found: {source}")
 
-        print("Detected local media file.")
-        source_audio_path = source
+    print("Detected local media file." if audio_only else "Using local video file...")
+    return source
 
+
+def _prepare_media(source: str, *, audio_only: bool) -> tuple[str, list[dict]]:
+    path = _resolve_source(source, audio_only=audio_only)
     try:
-        print("Converting audio to 16 kHz mono WAV...")
-        wav_path = convert_to_wav(source_audio_path)
+        print("Converting audio to 16 kHz mono WAV..." if audio_only else "Extracting audio...")
+        wav_path = convert_to_wav(path)
 
         print("Chunking audio...")
         chunks = chunk_audio(wav_path)
-
         if not chunks:
             raise RuntimeError("No audio chunks were generated.")
 
         print(f"Audio ready — {len(chunks)} chunk(s) created.")
-
-        return chunks
-
+        return path, chunks
     except Exception as e:
-        raise RuntimeError(f"Audio processing failed: {e}") from None
+        label = "Audio" if audio_only else "Video"
+        raise RuntimeError(f"{label} processing failed: {e}") from None
+
+
+def process_input(source: str) -> list[dict]:
+    _, chunks = _prepare_media(source, audio_only=True)
+    return chunks
 
 
 def process_video_input(source: str) -> dict:
-
-    source = source.strip()
-
-    if not source:
-        raise ValueError("Please provide a video URL or local media file.")
-
-    if source.startswith(("http://", "https://")):
-        print("Downloading video...")
-        video_path = _download_media(source, audio_only=False)
-
-    else:
-        if not os.path.isfile(source):
-            raise FileNotFoundError(f"Input file not found: {source}")
-
-        print("Using local video file...")
-        video_path = source
-
-    try:
-        print("Extracting audio...")
-        wav_path = convert_to_wav(video_path)
-
-        print("Chunking audio...")
-        chunks = chunk_audio(wav_path)
-
-        if not chunks:
-            raise RuntimeError("No audio chunks were generated.")
-
-        print(f"Audio ready — {len(chunks)} chunk(s) created.")
-
-        return {
-            "video_path": video_path,
-            "chunks": chunks
-        }
-
-    except Exception as e:
-        raise RuntimeError(f"Video processing failed: {e}") from None
+    path, chunks = _prepare_media(source, audio_only=False)
+    return {"video_path": path, "chunks": chunks}

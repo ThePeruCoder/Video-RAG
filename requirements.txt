@@ -1,24 +1,19 @@
-audioop-lts; python_version >= "3.13"
 flashrank
-fpdf2
 google-genai>=3.9.0
 groq
+huggingface-hub
 langchain-core
 langchain-groq
 langchain-text-splitters
-numpy
 pgvector
 psycopg[binary]
 pydantic>=2
-pydub
 pymupdf
 python-docx
 python-dotenv
 python-pptx
-reportlab
 requests
 streamlit
-streamlit-extras
 voyageai
 watchdog
 yt-dlp

@@ -1,4 +1,5 @@
 import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,3 +29,33 @@ class InputTests(MockVideoCase):
             paths = [audio_processor.download_direct_media("https://example.org/test.mp4?x") for _ in range(2)]
             self.assertNotEqual(*paths)
             self.assertEqual(Path(paths[0]).read_bytes(), b"demo")
+
+
+class MediaPreparationTests(unittest.TestCase):
+    @patch.object(audio_processor, "chunk_audio", return_value=[{"path": "chunk.wav"}])
+    @patch.object(audio_processor, "convert_to_wav", return_value="audio.wav")
+    @patch.object(audio_processor, "_download_media", return_value="download.mp4")
+    def test_download_modes_and_return_shapes(self, download, convert, chunk):
+        url = "https://example.org/watch"
+        self.assertEqual(audio_processor.process_input(f" {url} "), chunk.return_value)
+        download.assert_called_once_with(url, audio_only=True)
+        self.assertEqual(audio_processor.process_video_input(url), {
+            "video_path": "download.mp4", "chunks": chunk.return_value
+        })
+        download.assert_called_with(url, audio_only=False)
+        convert.assert_called_with("download.mp4")
+        chunk.assert_called_with("audio.wav")
+
+    @patch.object(audio_processor, "chunk_audio", return_value=[])
+    @patch.object(audio_processor, "convert_to_wav", return_value="audio.wav")
+    def test_local_validation_and_empty_audio(self, convert, chunk):
+        for process, label in ((audio_processor.process_input, "Audio"),
+                               (audio_processor.process_video_input, "Video")):
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    process(" ")
+                with self.assertRaises(FileNotFoundError):
+                    process(__file__ + ".missing")
+                with self.assertRaisesRegex(RuntimeError, f"{label} processing failed: No audio chunks"):
+                    process(f" {__file__} ")
+                convert.assert_called_with(__file__)

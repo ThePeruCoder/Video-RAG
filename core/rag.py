@@ -1,11 +1,10 @@
-import os
 import re
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 
+from core.chat_model import create_chat_model
 from core.neon_vector_store import (
     index_transcript,
     search_similar_chunks,
@@ -17,11 +16,7 @@ from core.neon_vector_store import (
 def get_llm():
     load_dotenv()
 
-    return ChatGroq(
-        model="openai/gpt-oss-120b",
-        groq_api_key=os.getenv("GROQ_API_KEY"),
-        temperature=0.3
-    )
+    return create_chat_model(temperature=0.3)
 
 
 def rewrite_document_query(question: str) -> str:
