@@ -145,6 +145,8 @@ def _build_chunks(
 
         overlap_start = end
         overlap_length = 0
+        # Reserve space for the next new unit and its separating space.
+        available_overlap = min(overlap, chunk_size - len(units[end]["text"]) - 1)
 
         for index in range(end - 1, start - 1, -1):
             separator_length = 1 if overlap_length else 0
@@ -154,13 +156,13 @@ def _build_chunks(
                 + len(units[index]["text"])
             )
 
-            if candidate_length > overlap:
+            if candidate_length > available_overlap:
                 break
 
             overlap_length = candidate_length
             overlap_start = index
 
-        start = overlap_start if overlap_start < end else end
+        start = overlap_start
 
     return chunks
 
@@ -240,19 +242,7 @@ def chunk_document(
                 parents.append(parent)
 
                 # Split this parent into smaller child chunks.
-                child_units = [
-                    {
-                        "text": sentence,
-                        "section": parent["section"],
-                        "heading_level": parent["heading_level"]
-                    }
-                    for sentence in re.split(
-                        r"(?<=[.!?])\s+",
-                        parent["content"]
-                    )
-                    if sentence.strip()
-                    for sentence in [sentence.strip()]
-                ]
+                child_units = _get_units(parent, chunk_size)
 
                 child_chunks = _build_chunks(
                     child_units,

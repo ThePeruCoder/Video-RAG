@@ -63,12 +63,13 @@ def describe_frame(image_path: str, timestamp: float) -> dict:
         )
     )
 
-    if not response.text:
+    description = (response.text or "").strip()
+    if not description:
         raise RuntimeError("Gemini returned an empty description.")
 
     return {
         "timestamp": timestamp,
-        "description": response.text.strip()
+        "description": description
     }
 
 
@@ -101,5 +102,8 @@ def describe_frames(frames: list[dict]) -> list[dict]:
         f"Visual analysis complete: "
         f"{len(descriptions)}/{len(frames)} frames analyzed."
     )
+
+    if frames and not descriptions:
+        raise RuntimeError(f"Visual analysis failed for all {len(frames)} frames.")
 
     return descriptions

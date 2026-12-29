@@ -144,6 +144,74 @@ Context from video:
 
 
 
+TS_RE = re.compile(
+    r"\[(?:Timestamp:\s*)?(\d{1,3}):(\d{2})"
+    r"(?:\s*[-–—]\s*(\d{1,3}):(\d{2}))?\]"
+)
+DOC_CITE_RE = re.compile(r"\[Document:\s*(.+?),\s*Page/Slide:\s*([^\]]+?)\]")
+
+def _validate_video_citations(answer, docs):
+    # Normalize Unicode citation brackets to square brackets
+    answer = re.sub(
+        r"【(\d{2,}:\d{2})】",
+        r"[\1]",
+        answer
+    )
+
+    times = set()
+    ranges = set()
+    for doc in docs:
+        start = doc.metadata.get("start_seconds")
+        end = doc.metadata.get("end_seconds")
+        if start is None:
+            continue
+        times.add(int(start))
+        if end is not None:
+            times.add(int(end))
+            ranges.add((int(start), int(end)))
+
+    def validate(match):
+        minutes, seconds, end_minutes, end_seconds = match.groups()
+        start = int(minutes) * 60 + int(seconds)
+        valid = int(seconds) < 60 and start in times
+        if end_minutes is not None:
+            end = int(end_minutes) * 60 + int(end_seconds)
+            valid = valid and int(end_seconds) < 60 and (start, end) in ranges
+        return match[0] if valid else "[unverified citation]"
+
+    return TS_RE.sub(validate, answer)
+
+
+def _validate_document_citations(answer, docs):
+    sources = {
+        (doc.metadata.get("document_name"), str(doc.metadata["page_number"]))
+        for doc in docs if doc.metadata.get("page_number") is not None
+    }
+
+    def validate(match):
+        name, page = (value.strip() for value in match.groups())
+        if page.isdecimal() and (name, page) in sources:
+            return match[0]
+        return "[unverified citation]"
+
+    return DOC_CITE_RE.sub(validate, answer)
+
+
+def _answer_chain(retriever, formatter, prompt, llm, validate):
+    # Keep the same retrieved passages through generation, local to this invocation.
+    generate = (
+        RunnablePassthrough.assign(context=lambda data: formatter(data["docs"]))
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+    return (
+        {"docs": retriever, "question": RunnablePassthrough()}
+        | RunnablePassthrough.assign(answer=generate)
+        | RunnableLambda(lambda data: validate(data["answer"], data["docs"]))
+    )
+
+
 def create_rag_chain(video_id: str):
     llm = get_llm()
     prompt = get_prompt()
@@ -157,17 +225,9 @@ def create_rag_chain(video_id: str):
         )
     )
 
-    rag_chain = (
-        {
-            "context": retriever | RunnableLambda(format_docs),
-            "question": RunnablePassthrough()
-        }
-        | prompt
-        | llm
-        | StrOutputParser()
+    return _answer_chain(
+        retriever, format_docs, prompt, llm, _validate_video_citations
     )
-
-    return rag_chain
 
 
 def build_rag_chain(
@@ -202,13 +262,6 @@ def ask_question(rag_chain, question: str) -> str:
     print(f"Question: {question}")
 
     answer = rag_chain.invoke(question)
-
-    # Normalize Unicode citation brackets to square brackets
-    answer = re.sub(
-        r"【(\d{2,}:\d{2})】",
-        r"[\1]",
-        answer
-    )
 
     print(f"Answer: {answer}")
 
@@ -281,14 +334,6 @@ def create_document_rag_chain(
 
     retriever = RunnableLambda(retrieve)
 
-    rag_chain = (
-        {
-            "context": retriever | RunnableLambda(format_document_docs),
-            "question": RunnablePassthrough()
-        }
-        | prompt
-        | llm
-        | StrOutputParser()
+    return _answer_chain(
+        retriever, format_document_docs, prompt, llm, _validate_document_citations
     )
-
-    return rag_chain

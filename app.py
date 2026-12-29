@@ -9,7 +9,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from core.neon_vector_store import index_document
-from core.rag import create_document_rag_chain, ask_question
+from core.rag import DOC_CITE_RE, TS_RE, create_document_rag_chain, ask_question
 from core.video_pipeline import run_pipeline
 from utils.document_processor import process_document
 from utils.document_chunker import chunk_document
@@ -516,12 +516,6 @@ DOC_STEPS = [
     ("index", "Embedding and indexing"),
     ("rag", "Preparing document Q&A"),
 ]
-
-TS_RE = re.compile(
-    r"\[(?:Timestamp:\s*)?(\d{1,3}):(\d{2})"
-    r"(?:\s*[-–—]\s*(\d{1,3}):(\d{2}))?\]"
-)
-DOC_CITE_RE = re.compile(r"\[Document:\s*(.+?),\s*Page/Slide:\s*([^\]]+?)\]")
 
 DOC_KINDS = {
     ".pdf": "PDF document", ".docx": "Word document", ".pptx": "Slide deck",
