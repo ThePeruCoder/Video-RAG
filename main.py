@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 
 from core.rag import ask_question
-from core.video_pipeline import run_pipeline
+from core.video_pipeline import release_playback, run_pipeline
 
 
 load_dotenv()
@@ -23,6 +23,7 @@ if __name__ == "__main__":
         print(f"\nPipeline failed: {e}")
         raise SystemExit(1)
 
+    release_playback(result)  # The CLI uses the indexed content only.
     print("\n" + "=" * 60)
     print(f"📌 Title: {result['title']}")
     print(f"\n📋 Summary:\n{result['summary']}")

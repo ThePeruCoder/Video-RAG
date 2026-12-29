@@ -1,6 +1,8 @@
 """Video analysis shared by the CLI and Streamlit."""
 
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
 from core.neon_vector_store import index_video
@@ -10,11 +12,40 @@ from core.transcriber import transcribe_all
 from core.vision_analyzer import describe_frames
 from core.youtube_analyzer import analyze_youtube
 from utils.audio_processor import process_video_input
+from utils.media import media_job
 from utils.video_processor import extract_frames
 from utils.youtube import youtube_url
 
 
-def run_pipeline(source: str, update_step=None) -> dict:
+def run_pipeline(source: str, update_step=None, *, allow_local=True) -> dict:
+    source = source.strip()
+    url = youtube_url(source)
+    if url:
+        return _analyze(source, url, update_step)
+    if not allow_local and not source.startswith(("http://", "https://")):
+        raise ValueError("Enter a public video URL. Local paths are disabled.")
+
+    with media_job() as folder:
+        result = _analyze(source, None, update_step)
+        path = Path(result["video_path"])
+        if path.is_relative_to(folder):
+            # Retain only the player file until the result is replaced or discarded.
+            playback = TemporaryDirectory(prefix="video-player-")
+            try:
+                result["video_path"] = str(path.replace(Path(playback.name) / path.name))
+            except BaseException:
+                playback.cleanup()
+                raise
+            result["_playback"] = playback
+        return result
+
+
+def release_playback(result):
+    if result and (playback := result.pop("_playback", None)):
+        playback.cleanup()
+
+
+def _analyze(source, url, update_step):
     @contextmanager
     def stage(key):
         if update_step:
@@ -23,8 +54,6 @@ def run_pipeline(source: str, update_step=None) -> dict:
         if update_step:
             update_step(key, "done")
 
-    source = source.strip()
-    url = youtube_url(source)
     if url:
         with stage("youtube"):
             video_path = url

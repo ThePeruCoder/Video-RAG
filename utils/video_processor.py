@@ -1,7 +1,7 @@
 import os
-import shutil
+import tempfile
 import subprocess
-import hashlib
+from utils import media
 
 
 FRAME_DIR = "frames"
@@ -23,54 +23,31 @@ def extract_frames(
     if max_frames <= 0:
         raise ValueError("Maximum frames must be greater than zero.")
 
-    probe = subprocess.run(
-        [
-            "ffprobe",
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            video_path
-        ],
-        capture_output=True,
-        text=True
-    )
-
-    if probe.returncode != 0:
-        raise RuntimeError("Could not determine video duration.")
-
-    duration = float(probe.stdout.strip())
+    duration = media.duration(video_path)
 
     effective_interval = max(
         interval,
         int(duration / max_frames) + 1
     )
 
-    video_id = hashlib.md5(
-        os.path.abspath(video_path).encode()
-    ).hexdigest()[:12]
-
-    output_dir = os.path.join(FRAME_DIR, video_id)
-
-    if os.path.exists(output_dir):
-        shutil.rmtree(output_dir)
-
-    os.makedirs(output_dir, exist_ok=True)
+    root = media.work_dir.get() or FRAME_DIR
+    os.makedirs(root, exist_ok=True)
+    output_dir = tempfile.mkdtemp(prefix="frames-", dir=root)
 
     output_pattern = os.path.join(output_dir, "frame_%04d.jpg")
 
     command = [
-        "ffmpeg",
-        "-i", video_path,
+        "ffmpeg", "-nostdin", "-v", "error", "-max_pixels", "16777216",
+        *media.INPUT_OPTIONS, "-i", os.path.abspath(video_path),
         "-vf", f"fps=1/{effective_interval}:start_time=0:round=up",
+        "-frames:v", str(max_frames),
         "-q:v", "2",
         "-y",
         output_pattern
     ]
 
     result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True
+        command, stderr=subprocess.DEVNULL, timeout=media.PROCESS_TIMEOUT
     )
 
     if result.returncode != 0:
@@ -101,7 +78,7 @@ def detect_scenes(video_path: str, threshold: float = 0.3) -> list[float]:
 
     command = [
         "ffmpeg",
-        "-i", video_path,
+        *media.INPUT_OPTIONS, "-i", os.path.abspath(video_path),
         "-filter:v", f"select='gt(scene,{threshold})',showinfo",
         "-f", "null",
         "-"
@@ -110,7 +87,7 @@ def detect_scenes(video_path: str, threshold: float = 0.3) -> list[float]:
     result = subprocess.run(
         command,
         capture_output=True,
-        text=True
+        timeout=media.PROCESS_TIMEOUT, text=True
     )
 
     if result.returncode != 0:
@@ -139,16 +116,9 @@ def extract_scene_frames(
     if not timestamps:
         return []
 
-    video_id = hashlib.md5(
-        os.path.abspath(video_path).encode()
-    ).hexdigest()[:12]
-
-    output_dir = os.path.join(FRAME_DIR, f"{video_id}_scenes")
-
-    if os.path.exists(output_dir):
-        shutil.rmtree(output_dir)
-
-    os.makedirs(output_dir, exist_ok=True)
+    root = media.work_dir.get() or FRAME_DIR
+    os.makedirs(root, exist_ok=True)
+    output_dir = tempfile.mkdtemp(prefix="scenes-", dir=root)
 
     frames = []
 
@@ -162,7 +132,7 @@ def extract_scene_frames(
         command = [
             "ffmpeg",
             "-ss", str(timestamp),
-            "-i", video_path,
+            *media.INPUT_OPTIONS, "-i", os.path.abspath(video_path),
             "-frames:v", "1",
             "-q:v", "2",
             "-y",
@@ -172,7 +142,7 @@ def extract_scene_frames(
         result = subprocess.run(
             command,
             capture_output=True,
-            text=True
+            timeout=media.PROCESS_TIMEOUT, text=True
         )
 
         if result.returncode != 0 or not os.path.isfile(output_path):

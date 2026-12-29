@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 from core.neon_vector_store import index_document
 from core.rag import DOC_CITE_RE, TS_RE, create_document_rag_chain, ask_question
-from core.video_pipeline import run_pipeline
+from core.video_pipeline import release_playback, run_pipeline
 from utils.document_processor import process_document
 from utils.document_chunker import chunk_document
 
@@ -798,6 +798,7 @@ with st.container(key="topbar", horizontal=True, horizontal_alignment="distribut
         filter_mode=None, label_visibility="collapsed", width=128,
     )
 
+allow_local = os.getenv("VIDEO_RAG_ALLOW_LOCAL_FILES") == "1"
 source = ""
 uploaded_document = None
 with st.container(key="start"):
@@ -821,7 +822,8 @@ with st.container(key="start"):
             if is_video:
                 field, action = (st, st) if controls else st.columns([3, 1.3], vertical_alignment="bottom")
                 source = field.text_input(
-                    "Video URL or file path", placeholder="YouTube link, MP4 URL or local path",
+                    "Video URL or file path" if allow_local else "Video URL",
+                    placeholder="YouTube link, MP4 URL or local path" if allow_local else "YouTube link or public video URL",
                     icon=":material/link:",
                 )
             else:
@@ -850,10 +852,11 @@ if run_btn:
     if mode == "Video":
 
         if not source.strip():
-            st.error("Please enter a video URL or file path.")
+            st.error("Please enter a video URL or file path." if allow_local else "Please enter a video URL.")
 
         else:
             st.session_state.pipeline_done = False
+            release_playback(st.session_state.result)
             st.session_state.result = None
             st.session_state.chat_history = []
             st.session_state.pipeline_steps = {}
@@ -875,7 +878,7 @@ if run_btn:
                 )
 
             try:
-                result = run_pipeline(source, update_step)
+                result = run_pipeline(source, update_step, allow_local=allow_local)
                 st.session_state.result = result
                 visual_count = result["visual_count"]
                 st.session_state.pipeline_done = True

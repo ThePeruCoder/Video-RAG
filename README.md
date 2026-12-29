@@ -44,7 +44,7 @@ Video and Document have separate conversations. Use **Change source** to switch 
 
 Paste a public YouTube link or a direct link to an MP4, WebM or MOV file and select **Analyse video**. Videos outside YouTube need both audio and video tracks.
 
-The hosted demo cannot read files on your computer. To use a local file path, [run the app locally](#local-setup).
+Streamlit accepts public video URLs by default. To use local paths, [run the app locally](#local-setup) and enable local file access. The CLI accepts local paths without extra configuration.
 
 Try [IBM Technology’s video on vector databases](https://www.youtube.com/watch?v=rXFV1ivDe6c) and ask “When does the speaker explain semantic search?”
 
@@ -83,6 +83,8 @@ GEMINI_API_KEY="your-gemini-key"
 VOYAGE_API_KEY="your-voyage-key"
 DATABASE_URL="your-neon-connection-string"
 ```
+
+For a trusted local Streamlit instance, add `VIDEO_RAG_ALLOW_LOCAL_FILES=1` to `.env` to enable server-local paths. Leave this unset on shared or hosted instances.
 
 Run the app from the project root.
 
@@ -315,6 +317,8 @@ To remove duplicates from older versions, analyse each affected video once.
 ## Limitations
 
 - YouTube videos must be public. Owners can disable embedded playback.
+- Non-YouTube media is limited to 256 MiB and two hours. Remote downloads require public HTTP or HTTPS endpoints on ports 80 or 443. Downloads and individual FFmpeg operations each have a five-minute timeout. Duration probes have a 30-second timeout.
+- Processing files are temporary. Streamlit keeps a downloaded video for playback until the result is replaced or released. The CLI discards it after analysis. These limits and cleanup rules do not change Neon retention.
 - Long videos may exceed Gemini’s limits. Visual sampling can miss brief events.
 - Whisper transcription and keyword search are configured for English.
 - Document uploads are limited to **20 MB**. Scanned pages require OCR before upload.
