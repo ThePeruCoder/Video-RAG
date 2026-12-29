@@ -142,7 +142,7 @@ flowchart TB
 
         subgraph AUDIO["Audio Processing"]
             direction LR
-            A1["FFmpeg / pydub<br/>16 kHz mono, 8-min chunks"]
+            A1["FFmpeg / Python wave<br/>16 kHz mono, 8-min chunks"]
             A2["Groq Whisper"]
             A1 --> A2
         end
@@ -224,23 +224,25 @@ flowchart TB
 <summary><b>Video pipeline</b></summary>
 
 - **YouTube** — [Gemini](https://aistudio.google.com/docs/video-understanding#youtube) analyses the [canonical URL](utils/youtube.py) directly. One request returns timestamped speech and visual descriptions.
-- **Other videos** — [The media processor](utils/audio_processor.py) reads local files, downloads direct links or uses yt-dlp for other URLs. [Whisper](core/transcriber.py) transcribes eight-minute audio chunks. [FFmpeg](utils/video_processor.py) samples up to 20 frames for [Gemini](core/vision_analyzer.py) to describe.
+- **Other videos** — [The media processor](utils/audio_processor.py) reads local files, downloads direct links or uses yt-dlp for other URLs. [Whisper](core/transcriber.py) transcribes eight-minute audio chunks. [FFmpeg](utils/video_processor.py) samples up to 20 frames for [Gemini](core/vision_analyzer.py) to describe. If all sampled frames fail, analysis stops before replacing the existing index.
 
-Groq writes the briefing from the transcript or, for silent YouTube videos, the visual descriptions. The [indexer](core/neon_vector_store.py) groups speech into roughly 500-character chunks and stores each distinct visual description once per timestamp.
+Groq writes the briefing from the transcript or, for silent YouTube videos, the visual descriptions. For inputs over 32,000 UTF-8 bytes, the [extractor](core/extractor.py) processes action items, decisions and open questions in chunks, then merges each list in order and removes exact duplicates.
+
+The [indexer](core/neon_vector_store.py) groups speech into roughly 500-character chunks and stores each distinct visual description once per timestamp.
 
 </details>
 
 <details>
 <summary><b>Document pipeline</b></summary>
 
-The [parser](utils/document_processor.py) extracts text by page, slide or heading. The [chunker](utils/document_chunker.py) splits each section into parent passages of up to 3,000 characters and searchable excerpts of up to 1,000. Each excerpt links to its parent so the answer includes context around the match.
+The [parser](utils/document_processor.py) extracts text by page, slide or heading. In DOCX files, it reads paragraphs and tables in document order so each table row inherits the nearest preceding heading and its level. The [chunker](utils/document_chunker.py) splits each section into parent passages of up to 3,000 characters and searchable excerpts of up to 1,000. Each excerpt links to its parent so the answer includes context around the match.
 
 </details>
 
 <details>
 <summary><b>Search and answers</b></summary>
 
-[Hybrid search](core/neon_vector_store.py) retrieves up to 10 matches each from pgvector and PostgreSQL full-text search. Reciprocal rank fusion combines the lists, then FlashRank reranks the matches. [Groq](core/rag.py) receives up to four passages to answer the question.
+[Hybrid search](core/neon_vector_store.py) retrieves up to 10 matches each from pgvector and PostgreSQL full-text search. Reciprocal rank fusion combines the lists, then FlashRank reranks the matches. [Groq](core/rag.py) receives up to four passages to answer the question. The app checks timestamp citations and document name–page pairs against those passages and marks mismatches as `[unverified citation]`.
 
 | | Video | Document |
 | --- | --- | --- |
@@ -292,6 +294,7 @@ To remove duplicates from older versions, analyse each affected video once.
 ├── core/               # Video analysis, embeddings and RAG
 │   └── schema.sql      # Automatic database setup
 ├── utils/              # Media and document processing
+├── tests/              # Regression tests
 ├── assets/             # Banner and UI screenshots
 ├── pyproject.toml      # Project dependencies
 ├── requirements.txt    # Deployment dependencies
