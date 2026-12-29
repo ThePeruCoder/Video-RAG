@@ -50,8 +50,8 @@ Try [IBM Technology’s video on vector databases](https://www.youtube.com/watch
 
 | Tab | What it shows |
 | --- | --- |
-| **Briefing** | Summary, action items, decisions and open questions. Use **Download briefing (.md)** to save a copy. |
-| **Conversation** | Answers with clickable timestamps. |
+| **Briefing** | Summary and any action items, decisions or open questions found. Use **Download briefing (.md)** to save a copy. |
+| **Conversation** | Answers with buttons below them to jump to cited timestamps. |
 | **Transcript** | Searchable speech segments and the full transcript. |
 | **On screen** | Visual descriptions by timestamp. |
 
@@ -59,7 +59,7 @@ Try [IBM Technology’s video on vector databases](https://www.youtube.com/watch
 
 Upload a PDF, DOCX, PPTX, TXT or Markdown file up to **20 MB** and select **Analyse document**. PDF and PowerPoint citations preserve page and slide numbers. DOCX, TXT and Markdown citations always show page 1.
 
-**Data retention** — Clearing a conversation leaves indexed video and document content in Neon.
+**Data retention** — Clearing a conversation leaves indexed video and document content in Neon. The app also prints questions, video answers and retrieved video passages to the console.
 
 ## Self-hosting
 
@@ -96,7 +96,7 @@ Streamlit prints the local URL to open (by default `http://localhost:8501`).
 
 ### Streamlit Community Cloud
 
-Set the entry point to `app.py`. Add the four values from [Local setup](#local-setup) under **App settings → Secrets** as top-level entries. [packages.txt](packages.txt) installs FFmpeg for non-YouTube media.
+Select Python 3.13 and set the entry point to `app.py`. Add the four values from [Local setup](#local-setup) under **App settings → Secrets** as top-level entries. [packages.txt](packages.txt) installs FFmpeg for non-YouTube media.
 
 ### Command line
 
@@ -134,11 +134,11 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    UI["Streamlit Interface"]
+    UI["Streamlit<br/>Video and Document Workspaces"]
 
     subgraph VIDEO["Video RAG"]
         direction TB
-        VI["Video URL or Local File"]
+        VI["Video Pipeline<br/>URL or Local File"]
 
         subgraph AUDIO["Audio Processing"]
             direction LR
@@ -160,25 +160,26 @@ flowchart TB
         VB["Groq Briefing<br/>title, summary, action items,<br/>decisions, open questions"]
         VE["Voyage AI Embeddings"]
         VS[("Neon: video_chunks")]
-        VR["Hybrid Retrieval + RRF"]
-        VF["FlashRank Reranking"]
-        VA["Groq Answer Generation"]
+        VQ["Video Question"]
+        VR["Video Hybrid Search"]
 
         VI -->|Public YouTube URL| YT["Gemini video understanding"]
         YT -->|Speech| A3
-        YT --> VB
+        YT -->|Speech or visuals if silent| VB
         YT -->|Visual descriptions| VE
-        VI -->|Other media| A1
-        VI -->|Other media| V1
+        VI -->|Other media| M["Media Preparation"]
+        M --> A1
+        M --> V1
         A2 --> VB
         A3 --> VE
         V2 --> VE
-        VE --> VS --> VR --> VF --> VA
+        VE --> VS --> VR
+        VQ --> VR
     end
 
     subgraph DOCUMENT["Document RAG"]
         direction TB
-        DI["PDF / DOCX / PPTX / TXT / MD"]
+        DI["Document Pipeline<br/>PDF / DOCX / PPTX / TXT / MD"]
         DE["Document Text Extraction"]
         DC["Parent-Child Chunking"]
 
@@ -186,24 +187,33 @@ flowchart TB
         DCS[("Neon: document_chunks")]
         DPS[("Neon: document_parent_chunks")]
 
-        DR["Query Rewriting + Hybrid Retrieval"]
-        DF["FlashRank Reranking"]
-        DP["Parent Context Retrieval"]
-        DA["Groq Answer Generation"]
+        DQ["Document Question"]
+        RW["Groq Query Rewriting<br/>Original Query on Failure"]
+        DR["Child Chunk Hybrid Search"]
 
         DI --> DE --> DC
         DC -->|"Child chunks"| DVE --> DCS
         DC -->|"Parent chunks"| DPS
-        DCS --> DR --> DF --> DP
-        DPS --> DP
-        DP --> DA
+        DCS --> DR
+        DQ --> RW --> DR
     end
 
+    subgraph SHARED["Shared Ranking and Answers"]
+        direction TB
+        R["Reciprocal Rank Fusion"] --> F["FlashRank Reranking"]
+        F -->|Video: up to 4 chunks| G["Groq Answer Generation"]
+        F -->|Document: top 10 children| DP["Retrieve up to 4 Distinct Parents"]
+        DP --> G
+        G --> C["Validate Citations Against Retrieved Passages"]
+    end
+
+    VR --> R
+    DR --> R
+    DPS --> DP
     UI --> VI
     UI --> DI
     VB --> UI
-    VA --> UI
-    DA --> UI
+    C --> UI
 
     classDef interface fill:#334155,color:#fff,stroke:#64748b
     classDef processing fill:#e0f2fe,color:#0c4a6e,stroke:#0284c7
@@ -212,10 +222,10 @@ flowchart TB
     classDef generation fill:#ede9fe,color:#4c1d95,stroke:#8b5cf6
 
     class UI interface
-    class VI,YT,A1,A2,A3,V1,V2,VE,DI,DE,DC,DVE processing
+    class VI,YT,M,A1,A2,A3,V1,V2,VE,DI,DE,DC,DVE processing
     class VS,DCS,DPS storage
-    class VR,VF,DR,DF,DP retrieval
-    class VB,VA,DA generation
+    class VQ,DQ,RW,VR,DR,R,F,DP retrieval
+    class VB,G,C generation
 ```
 
 </details>
@@ -228,12 +238,14 @@ flowchart TB
 
 Groq writes the briefing from the transcript or, for silent YouTube videos, the visual descriptions. For inputs over 32,000 UTF-8 bytes, the [extractor](core/extractor.py) processes action items, decisions and open questions in chunks, then merges each list in order and removes exact duplicates.
 
-The [indexer](core/neon_vector_store.py) groups speech into roughly 500-character chunks and stores each distinct visual description once per timestamp.
+The [transcript chunker](utils/transcript_chunker.py) groups speech into roughly 500-character chunks. The [indexer](core/indexing.py) stores the speech chunks and saves each distinct visual description once per timestamp.
 
 </details>
 
 <details>
 <summary><b>Document pipeline</b></summary>
+
+The [document pipeline](core/document_pipeline.py) removes the temporary upload after parsing, then chunks and indexes the extracted text and prepares the Q&A chain.
 
 The [parser](utils/document_processor.py) extracts text by page, slide or heading. In DOCX files, it reads paragraphs and tables in document order so each table row inherits the nearest preceding heading and its level. The [chunker](utils/document_chunker.py) splits each section into parent passages of up to 3,000 characters and searchable excerpts of up to 1,000. Each excerpt links to its parent so the answer includes context around the match.
 
@@ -242,7 +254,9 @@ The [parser](utils/document_processor.py) extracts text by page, slide or headin
 <details>
 <summary><b>Search and answers</b></summary>
 
-[Hybrid search](core/neon_vector_store.py) retrieves up to 10 matches each from pgvector and PostgreSQL full-text search. Reciprocal rank fusion combines the lists, then FlashRank reranks the matches. [Groq](core/rag.py) receives up to four passages to answer the question. The app checks timestamp citations and document name–page pairs against those passages and marks mismatches as `[unverified citation]`.
+[Hybrid search](core/neon_vector_store.py) retrieves up to 10 matches each from pgvector and PostgreSQL full-text search. Both workspaces use the same [ranking code](core/retrieval/ranking.py) to combine the lists with reciprocal rank fusion and rerank the matches with FlashRank. For documents, the app selects up to four distinct parent passages from the top 10 reranked excerpts.
+
+[Groq](core/rag.py) receives up to four passages to answer the question. For citations in the expected format, the app checks timestamps or document names and page or slide numbers against those passages and marks mismatches as `[unverified citation]`.
 
 | | Video | Document |
 | --- | --- | --- |
@@ -259,15 +273,17 @@ The [parser](utils/document_processor.py) extracts text by page, slide or headin
 | YouTube analysis | Gemini `gemini-3.6-flash` |
 | Other video transcription | Groq `whisper-large-v3-turbo` |
 | Frame descriptions | Gemini `gemini-3.5-flash-lite` |
-| Briefings and answers | Groq `openai/gpt-oss-120b` |
+| Briefings, query rewriting and answers | [Groq](core/chat_model.py) `openai/gpt-oss-120b` |
 | Embeddings | Voyage AI `voyage-4` |
 | Reranking | FlashRank `ms-marco-MiniLM-L-12-v2` |
+
+Set `GEMINI_VIDEO_MODEL` to override the YouTube model or `GROQ_STT_MODEL` to override the transcription model for other videos.
 
 </details>
 
 ## Database tables
 
-On first connection, the app checks for pgvector and the three tables below. If anything is missing, it runs [`core/schema.sql`](core/schema.sql). Creation privileges are needed only for missing objects. Existing tables and data stay intact.
+On first connection, the [database module](core/database.py) checks for pgvector and the three tables below. If anything is missing, it runs [`core/schema.sql`](core/schema.sql). Creation privileges are needed only for missing objects. Existing tables and data stay intact.
 
 | Table | Contents |
 | --- | --- |
@@ -279,7 +295,7 @@ Both searchable tables store Voyage embeddings and generate the English full-tex
 
 ### Re-indexing
 
-The app identifies documents by the SHA-256 hash of their contents. Uploading the same file again replaces its rows.
+The app identifies documents by the SHA-256 hash of their contents. Analysing the same file again replaces its rows, even if the filename has changed.
 
 Videos use the canonical YouTube URL or the supplied media URL or path. Once embeddings are ready, a single transaction replaces both speech and visuals. If indexing fails, the previous data stays intact. A successful visual-only analysis clears any earlier transcript.
 
@@ -289,16 +305,27 @@ To remove duplicates from older versions, analyse each affected video once.
 
 ```text
 .
-├── app.py              # Streamlit application
+├── app.py              # Streamlit entry point
 ├── main.py             # CLI entry point
-├── core/               # Video analysis, embeddings and RAG
+├── ui/                 # Workspaces, navigation, chat and styling
+├── core/               # Video and document pipelines, indexing and RAG
+│   ├── retrieval/      # Search queries, rank fusion and reranking
 │   └── schema.sql      # Automatic database setup
 ├── utils/              # Media and document processing
 ├── tests/              # Regression tests
 ├── assets/             # Banner and UI screenshots
-├── pyproject.toml      # Project dependencies
+├── pyproject.toml      # Runtime and development dependencies
+├── uv.lock             # Locked versions for uv
 ├── requirements.txt    # Deployment dependencies
 └── packages.txt        # System dependencies
+```
+
+## Tests
+
+The full suite requires FFmpeg and ffprobe on your `PATH`. Run it from the project root after `uv sync`, which includes the test dependency `httpx2`.
+
+```bash
+uv run python -m unittest discover -b
 ```
 
 ## Troubleshooting
@@ -324,6 +351,6 @@ To remove duplicates from older versions, analyse each affected video once.
 - Processing files are temporary. Streamlit keeps a downloaded video for playback until the result is replaced or released. The CLI discards it after analysis. These limits and cleanup rules do not change Neon retention.
 - Long videos may exceed Gemini’s limits. Visual sampling can miss brief events.
 - Whisper transcription and keyword search are configured for English.
-- Document uploads are limited to **20 MB**. Scanned pages require OCR before upload.
+- Document uploads are limited to **20 MB**. TXT and Markdown files must use UTF-8. Scanned pages require OCR before upload.
 - Each search uses one source and the current question. Answers draw on up to four passages.
 - API quotas and service outages can interrupt analysis.
